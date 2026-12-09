@@ -38,10 +38,25 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
+      - name: Provision the application DB role (non-superuser, NOBYPASSRLS)
+        run: |
+          python - <<'PY'
+          import psycopg
+          url = "postgresql://stockpilot:stockpilot@localhost:5432/stockpilot"
+          with psycopg.connect(url, autocommit=True) as conn:
+              conn.execute(
+                  "CREATE ROLE stockpilot_app LOGIN PASSWORD 'stockpilot_app' "
+                  "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+              )
+          PY
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy app
       - run: pytest --cov=app --cov-report=term-missing
+        env:
+          DATABASE_URL: postgresql+psycopg://stockpilot_app:stockpilot_app@localhost:5432/stockpilot
+          MIGRATION_DATABASE_URL: postgresql+psycopg://stockpilot:stockpilot@localhost:5432/stockpilot
+          REQUIRE_DB_TESTS: "1"
 
   docker:
     runs-on: ubuntu-latest

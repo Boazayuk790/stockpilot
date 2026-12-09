@@ -48,7 +48,9 @@ def upgrade() -> None:
         _is_active(),
         _created_at(),
         sa.PrimaryKeyConstraint("id", name="pk_tenants"),
-        sa.CheckConstraint("char_length(name) BETWEEN 1 AND 120", name="ck_tenants_name_length"),
+        sa.CheckConstraint(
+            "char_length(name) BETWEEN 1 AND 120", name=op.f("ck_tenants_name_length")
+        ),
     )
     op.create_table(
         "users",
@@ -59,7 +61,7 @@ def upgrade() -> None:
         _created_at(),
         sa.PrimaryKeyConstraint("id", name="pk_users"),
         sa.UniqueConstraint("email", name="uq_users_email"),
-        sa.CheckConstraint("email = lower(email)", name="ck_users_email_lowercase"),
+        sa.CheckConstraint("email = lower(email)", name=op.f("ck_users_email_lowercase")),
     )
     op.create_table(
         "memberships",
@@ -74,7 +76,8 @@ def upgrade() -> None:
             ["tenant_id"], ["tenants.id"], name="fk_memberships_tenant_id_tenants"
         ),
         sa.CheckConstraint(
-            "role IN ('owner', 'manager', 'staff', 'viewer')", name="ck_memberships_role_valid"
+            "role IN ('owner', 'manager', 'staff', 'viewer')",
+            name=op.f("ck_memberships_role_valid"),
         ),
     )
     op.create_index("ix_memberships_tenant_id", "memberships", ["tenant_id"])
@@ -116,7 +119,9 @@ def upgrade() -> None:
         ),
         _created_at(),
         sa.PrimaryKeyConstraint("id", name="pk_audit_logs"),
-        sa.CheckConstraint("outcome IN ('success', 'failure')", name="ck_audit_logs_outcome_valid"),
+        sa.CheckConstraint(
+            "outcome IN ('success', 'failure')", name=op.f("ck_audit_logs_outcome_valid")
+        ),
     )
     op.create_index("ix_audit_logs_tenant_id_created_at", "audit_logs", ["tenant_id", "created_at"])
 
