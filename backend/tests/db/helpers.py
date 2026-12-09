@@ -86,3 +86,82 @@ def seed_audit(owner: Engine, tenant: uuid.UUID | None, action: str = "seed") ->
             text("INSERT INTO audit_logs (tenant_id, action, outcome) VALUES (:t, :a, 'success')"),
             {"t": tenant, "a": action},
         )
+
+
+def seed_user_id(owner: Engine) -> uuid.UUID:
+    return seed_user(owner)
+
+
+def seed_catalog(owner: Engine, tenant: uuid.UUID) -> dict[str, uuid.UUID]:
+    """One row in every tenant-scoped inventory table, inserted as the owner."""
+    with owner.begin() as conn:
+        ids = {}
+        for key, sql in {
+            "category": "INSERT INTO categories (tenant_id, name) VALUES (:t, 'Cat') RETURNING id",
+            "supplier": "INSERT INTO suppliers (tenant_id, name) VALUES (:t, 'Sup') RETURNING id",
+            "location": (
+                "INSERT INTO locations (tenant_id, name, is_default) "
+                "VALUES (:t, 'Main', true) RETURNING id"
+            ),
+        }.items():
+            ids[key] = conn.execute(text(sql), {"t": tenant}).scalar_one()
+        ids["product"] = conn.execute(
+            text(
+                "INSERT INTO products (tenant_id, sku, name, category_id, supplier_id) "
+                "VALUES (:t, 'SKU-1', 'Widget', :c, :s) RETURNING id"
+            ),
+            {"t": tenant, "c": ids["category"], "s": ids["supplier"]},
+        ).scalar_one()
+    actor = seed_user(owner)
+    seed_stock(owner, tenant, ids["product"], ids["location"], 10, actor=actor)
+    ids["actor"] = actor
+    return ids
+
+
+def seed_stock(
+    owner: Engine,
+    tenant: uuid.UUID,
+    product: uuid.UUID,
+    location: uuid.UUID,
+    quantity: int,
+    *,
+    movement_type: str = "receipt",
+    actor: uuid.UUID | None = None,
+) -> None:
+    actor = actor or seed_user(owner)
+    with owner.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO stock_movements (tenant_id, product_id, location_id, "
+                "movement_type, quantity, actor_user_id) VALUES (:t, :p, :l, :m, :q, :a)"
+            ),
+            {
+                "t": tenant,
+                "p": product,
+                "l": location,
+                "m": movement_type,
+                "q": quantity,
+                "a": actor,
+            },
+        )
+
+
+def stock_balance(owner: Engine, product: uuid.UUID, location: uuid.UUID) -> int:
+    sql = (
+        "SELECT COALESCE(SUM(quantity), 0) FROM stock_movements "
+        "WHERE product_id = :p AND location_id = :l"
+    )
+    with owner.connect() as conn:
+        return int(conn.execute(text(sql), {"p": product, "l": location}).scalar_one())
+
+
+def seed_location(
+    owner: Engine, tenant: uuid.UUID, name: str = "Main", *, default: bool = False
+) -> uuid.UUID:
+    location_id = uuid.uuid4()
+    with owner.begin() as conn:
+        conn.execute(
+            text("INSERT INTO locations (id, tenant_id, name, is_default) VALUES (:i, :t, :n, :d)"),
+            {"i": location_id, "t": tenant, "n": name, "d": default},
+        )
+    return location_id

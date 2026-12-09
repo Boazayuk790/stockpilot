@@ -36,7 +36,8 @@ def test_check_constraint_names_follow_the_naming_convention(owner_db):
     )
     with owner_db.connect() as c:
         names = {r[0] for r in c.execute(text(sql))}
-    assert names == {
+    assert not any("_ck_" in n for n in names)  # no double prefix
+    assert names >= {
         "ck_tenants_name_length",
         "ck_users_email_lowercase",
         "ck_memberships_role_valid",

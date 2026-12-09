@@ -129,6 +129,12 @@ def register(
                 text("INSERT INTO memberships (user_id, tenant_id, role) VALUES (:u, :t, :r)"),
                 {"u": user_id, "t": tenant_id, "r": Role.OWNER.value},
             )
+            session.execute(
+                text(
+                    "INSERT INTO locations (tenant_id, name, is_default) VALUES (:t, 'Main', true)"
+                ),
+                {"t": tenant_id},
+            )
             write_audit(
                 session,
                 action="tenant.created",

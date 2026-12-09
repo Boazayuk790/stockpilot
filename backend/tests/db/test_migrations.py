@@ -32,3 +32,22 @@ def test_downgrade_removes_everything_and_upgrade_restores_it(db_env):
         run_alembic(url, "upgrade", "head")
     finally:
         drop_database(owner_url, MIGRATION_DB)
+
+
+def test_upgrade_backfills_a_default_location_for_existing_tenants(db_env):
+    owner_url, _ = db_env
+    name = "stockpilot_test_backfill"
+    recreate_database(owner_url, name)
+    url = owner_url.set(database=name)
+    try:
+        run_alembic(url, "upgrade", "0001")
+        engine = create_engine(url)
+        with engine.begin() as c:
+            c.execute(text("INSERT INTO tenants (name) VALUES ('Legacy')"))
+        run_alembic(url, "upgrade", "head")
+        with engine.connect() as c:
+            rows = c.execute(text("SELECT name, is_default FROM locations")).all()
+        engine.dispose()
+        assert [tuple(r) for r in rows] == [("Main", True)]
+    finally:
+        drop_database(owner_url, name)
