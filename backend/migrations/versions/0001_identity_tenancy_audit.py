@@ -215,6 +215,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # tenants_select reads memberships, so it must be dropped before that table
+    op.execute("DROP POLICY tenants_select ON tenants")
     for table in ("audit_logs", "refresh_tokens", "memberships", "users", "tenants"):
         op.drop_table(table)
     op.execute("DROP FUNCTION app_current_user()")
