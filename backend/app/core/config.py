@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = 15
     refresh_token_ttl_days: int = 14
     rate_limit_enabled: bool = True
+    cors_origins: str = "http://localhost:5173"
 
     @model_validator(mode="after")
     def _production_guards(self) -> "Settings":

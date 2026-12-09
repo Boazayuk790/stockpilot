@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 
 import structlog
 from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, health, tenants
 from app.core.config import get_settings
@@ -39,6 +40,14 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level, json_logs=settings.environment != "local")
     app = FastAPI(title="StockPilot API", version="0.1.0")
     app.middleware("http")(request_context)
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PATCH"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(tenants.router)
