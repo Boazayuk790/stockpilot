@@ -93,6 +93,7 @@ def test_alg_none_is_rejected():
         decode_access_token(token, settings)
 
 
+@pytest.mark.filterwarnings("ignore:The HMAC key")
 def test_other_hmac_algorithm_is_rejected():
     token = jwt.encode(_payload(), KEY, algorithm="HS512")
     with pytest.raises(InvalidTokenError):

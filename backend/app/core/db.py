@@ -1,7 +1,8 @@
+import uuid
 from collections.abc import Iterator
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
@@ -20,3 +21,13 @@ def get_sessionmaker() -> sessionmaker[Session]:
 def get_db() -> Iterator[Session]:
     with get_sessionmaker()() as session:
         yield session
+
+
+def set_db_context(
+    session: Session, *, tenant_id: uuid.UUID | None = None, user_id: uuid.UUID | None = None
+) -> None:
+    """Set the transaction-local RLS context. Only pass IDs that were validated server-side."""
+    if tenant_id is not None:
+        session.execute(text("SELECT set_config('app.tenant_id', :v, true)"), {"v": str(tenant_id)})
+    if user_id is not None:
+        session.execute(text("SELECT set_config('app.user_id', :v, true)"), {"v": str(user_id)})
