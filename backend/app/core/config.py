@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
     secret_key: SecretStr
+    jwt_issuer: str = "stockpilot"
+    jwt_audience: str = "stockpilot-api"
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_days: int = 14
 
     @model_validator(mode="after")
     def _production_guards(self) -> "Settings":

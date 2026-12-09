@@ -8,3 +8,5 @@ alembic>=1.13
 redis>=5.0
 celery>=5.4
 structlog>=24.1
+argon2-cffi>=23.1
+pyjwt>=2.8
