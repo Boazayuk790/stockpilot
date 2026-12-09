@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 import structlog
 from fastapi import FastAPI, Request, Response
 
-from app.api import health
+from app.api import auth, health, tenants
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 
@@ -40,6 +40,8 @@ def create_app() -> FastAPI:
     app = FastAPI(title="StockPilot API", version="0.1.0")
     app.middleware("http")(request_context)
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(tenants.router)
     return app
 
 

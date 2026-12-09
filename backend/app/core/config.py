@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     jwt_audience: str = "stockpilot-api"
     access_token_ttl_minutes: int = 15
     refresh_token_ttl_days: int = 14
+    rate_limit_enabled: bool = True
 
     @model_validator(mode="after")
     def _production_guards(self) -> "Settings":
