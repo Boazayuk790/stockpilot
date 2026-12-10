@@ -2,8 +2,12 @@ import uuid
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.inventory import service as inventory
+from app.models import MovementType
+from app.models.inventory import SourceType
 from app.orders.schemas import OrderItemOut, OrderOut, OrderPage, OrderSummary
 
 
@@ -33,6 +37,20 @@ class InactiveReference(OrderError):
     def __init__(self, what: str) -> None:
         super().__init__(what)
         self.what = what
+
+
+class OrderEmpty(OrderError):
+    pass
+
+
+class IdempotencyKeyConflict(OrderError):
+    pass
+
+
+class OrderInsufficientStock(OrderError):
+    def __init__(self, product_id: uuid.UUID) -> None:
+        super().__init__(str(product_id))
+        self.product_id = product_id
 
 
 def _lock_draft(session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> None:
@@ -267,3 +285,87 @@ def list_orders(
         limit=limit,
         offset=offset,
     )
+
+
+_CONFIRM_KEY_CONSTRAINT = "uq_sales_orders_tenant_id_confirm_idempotency_key"
+
+
+def _lock_for_confirm(session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> Any:
+    """Row lock that serializes confirmations. Item edits wait on it through the draft trigger."""
+    row = session.execute(
+        text(
+            "SELECT status, location_id, confirm_idempotency_key FROM sales_orders "
+            "WHERE id = :id AND tenant_id = :t FOR UPDATE"
+        ),
+        {"id": order_id, "t": tenant_id},
+    ).one_or_none()
+    if row is None:
+        raise OrderNotFound
+    return row
+
+
+def confirm_order(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    key: str,
+) -> OrderOut:
+    """Confirm a draft: deduct stock for every line and mark the order confirmed, atomically.
+
+    Replaying the same key on an already confirmed order returns it unchanged. The caller
+    commits only if this returns; any exception means the whole transaction must be discarded.
+    """
+    order = _lock_for_confirm(session, tenant_id, order_id)
+    if order.status == "confirmed" and order.confirm_idempotency_key == key:
+        return get_order(session, tenant_id, order_id)
+    if order.status != "draft":
+        raise OrderNotDraft
+    lines = session.execute(
+        text(
+            "SELECT product_id, quantity FROM sales_order_items "
+            "WHERE tenant_id = :t AND sales_order_id = :o ORDER BY product_id"
+        ),
+        {"t": tenant_id, "o": order_id},
+    ).all()
+    if not lines:
+        raise OrderEmpty
+    try:
+        session.execute(
+            text(
+                """
+                UPDATE sales_orders
+                SET status = 'confirmed', confirm_idempotency_key = :k,
+                    confirmed_at = now(), confirmed_by_user_id = :a
+                WHERE id = :id AND tenant_id = :t
+                """
+            ),
+            {"k": key, "a": actor_id, "id": order_id, "t": tenant_id},
+        )
+    except IntegrityError as exc:
+        diag = getattr(exc.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) == _CONFIRM_KEY_CONSTRAINT:
+            raise IdempotencyKeyConflict from None
+        raise
+    for line in lines:
+        try:
+            inventory.record_sourced_movement(
+                session,
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                product_id=line.product_id,
+                location_id=order.location_id,
+                movement_type=MovementType.SALE,
+                quantity=-line.quantity,
+                reason=None,
+                source_type=SourceType.SALES_ORDER,
+                source_id=order_id,
+            )
+        except inventory.InsufficientStock:
+            raise OrderInsufficientStock(line.product_id) from None
+        except inventory.InactiveReference as exc:
+            raise InactiveReference(exc.what) from None
+        except inventory.UnknownReference as exc:
+            raise UnknownReference(exc.what) from None
+    return get_order(session, tenant_id, order_id)

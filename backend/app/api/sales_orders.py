@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.auth.deps import TenantScope, get_tenant_scope, require_role
 from app.models import Role
@@ -13,6 +13,7 @@ router = APIRouter(prefix="/sales-orders", tags=["sales-orders"])
 
 Reader = Annotated[TenantScope, Depends(get_tenant_scope)]
 StaffWriter = Annotated[TenantScope, Depends(require_role(Role.STAFF))]
+IdempotencyKey = Annotated[str, Header(min_length=1, max_length=128)]
 
 
 def _http(exc: service.OrderError) -> HTTPException:
@@ -26,6 +27,16 @@ def _http(exc: service.OrderError) -> HTTPException:
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown {exc.what}")
     if isinstance(exc, service.InactiveReference):
         return HTTPException(status.HTTP_409_CONFLICT, f"The {exc.what} is inactive")
+    if isinstance(exc, service.OrderEmpty):
+        return HTTPException(status.HTTP_409_CONFLICT, "Order has no items")
+    if isinstance(exc, service.IdempotencyKeyConflict):
+        return HTTPException(
+            status.HTTP_409_CONFLICT, "Idempotency-Key was already used with a different request"
+        )
+    if isinstance(exc, service.OrderInsufficientStock):
+        return HTTPException(
+            status.HTTP_409_CONFLICT, f"Insufficient stock for product {exc.product_id}"
+        )
     return HTTPException(status.HTTP_409_CONFLICT, "Order request conflicts with current state")
 
 
@@ -109,6 +120,22 @@ def delete_item(order_id: uuid.UUID, product_id: uuid.UUID, scope: StaffWriter) 
     try:
         order = service.remove_item(
             scope.session, tenant_id=scope.tenant_id, order_id=order_id, product_id=product_id
+        )
+    except service.OrderError as exc:
+        raise _http(exc) from None
+    scope.session.commit()
+    return order
+
+
+@router.post("/{order_id}/confirm", response_model=OrderOut)
+def confirm(order_id: uuid.UUID, scope: StaffWriter, idempotency_key: IdempotencyKey) -> OrderOut:
+    try:
+        order = service.confirm_order(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            key=idempotency_key,
         )
     except service.OrderError as exc:
         raise _http(exc) from None
