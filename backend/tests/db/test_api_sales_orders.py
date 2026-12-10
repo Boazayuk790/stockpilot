@@ -76,7 +76,7 @@ def force_status(owner_db, order_id, status):
         if status == "confirmed":
             sql = "UPDATE sales_orders SET status = 'confirmed', confirmed_at = now() WHERE id = :i"
         else:
-            sql = "UPDATE sales_orders SET status = 'cancelled' WHERE id = :i"
+            sql = "UPDATE sales_orders SET status = 'cancelled', cancelled_at = now() WHERE id = :i"
         conn.execute(text(sql), {"i": order_id})
 
 

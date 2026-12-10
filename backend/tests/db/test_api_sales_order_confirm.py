@@ -71,7 +71,7 @@ def force_status(owner_db, order_id, status):
         if status == "confirmed":
             sql = "UPDATE sales_orders SET status = 'confirmed', confirmed_at = now() WHERE id = :i"
         else:
-            sql = "UPDATE sales_orders SET status = 'cancelled' WHERE id = :i"
+            sql = "UPDATE sales_orders SET status = 'cancelled', cancelled_at = now() WHERE id = :i"
         conn.execute(text(sql), {"i": order_id})
 
 
@@ -327,11 +327,11 @@ def test_replay_after_cancellation_is_a_conflict(client, owner_db, shop):
     order_id = new_order(client, h)
     put_item(client, h, order_id, ids["product"], 3, 500)
     assert confirm(client, h, order_id, key="key-1").status_code == 200
-    # The CHECK ck_sales_orders_confirmed_at_matches_status forces confirmed_at to NULL on cancel.
+    # Cancelled after confirmation: confirmed_at and the confirm key are kept.
     with owner_db.begin() as conn:
         conn.execute(
             text(
-                "UPDATE sales_orders SET status = 'cancelled', confirmed_at = NULL "
+                "UPDATE sales_orders SET status = 'cancelled', cancelled_at = now() "
                 "WHERE id = :i AND status = 'confirmed'"
             ),
             {"i": order_id},
