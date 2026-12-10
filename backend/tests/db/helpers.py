@@ -165,3 +165,64 @@ def seed_location(
             {"i": location_id, "t": tenant, "n": name, "d": default},
         )
     return location_id
+
+
+def seed_orders(owner: Engine, tenant: uuid.UUID) -> dict[str, uuid.UUID]:
+    """One row in every order-related table, inserted as the owner (bypasses RLS)."""
+    ids = seed_catalog(owner, tenant)
+    with owner.begin() as c:
+
+        def one(sql: str, **params: object) -> uuid.UUID:
+            return c.execute(text(sql), params).scalar_one()
+
+        ids["sales_order"] = one(
+            "INSERT INTO sales_orders (tenant_id, location_id, currency, created_by_user_id) "
+            "VALUES (:t, :l, 'NGN', :u) RETURNING id",
+            t=tenant,
+            l=ids["location"],
+            u=ids["actor"],
+        )
+        ids["sales_item"] = one(
+            "INSERT INTO sales_order_items (tenant_id, sales_order_id, product_id, quantity, "
+            "unit_price) VALUES (:t, :o, :p, 2, 500) RETURNING id",
+            t=tenant,
+            o=ids["sales_order"],
+            p=ids["product"],
+        )
+        ids["purchase_order"] = one(
+            "INSERT INTO purchase_orders (tenant_id, supplier_id, currency, created_by_user_id) "
+            "VALUES (:t, :s, 'NGN', :u) RETURNING id",
+            t=tenant,
+            s=ids["supplier"],
+            u=ids["actor"],
+        )
+        ids["purchase_item"] = one(
+            "INSERT INTO purchase_order_items (tenant_id, purchase_order_id, product_id, "
+            "quantity, unit_cost) VALUES (:t, :o, :p, 10, 300) RETURNING id",
+            t=tenant,
+            o=ids["purchase_order"],
+            p=ids["product"],
+        )
+        ids["receipt"] = one(
+            "INSERT INTO purchase_receipts (tenant_id, purchase_order_id, location_id, "
+            "idempotency_key, received_by_user_id) VALUES (:t, :o, :l, 'seed-receipt', :u) "
+            "RETURNING id",
+            t=tenant,
+            o=ids["purchase_order"],
+            l=ids["location"],
+            u=ids["actor"],
+        )
+        ids["receipt_line"] = one(
+            "INSERT INTO purchase_receipt_lines (tenant_id, receipt_id, purchase_order_item_id, "
+            "quantity) VALUES (:t, :r, :i, 1) RETURNING id",
+            t=tenant,
+            r=ids["receipt"],
+            i=ids["purchase_item"],
+        )
+        ids["alert"] = one(
+            "INSERT INTO alerts (tenant_id, product_id, on_hand, reorder_point) "
+            "VALUES (:t, :p, 5, 15) RETURNING id",
+            t=tenant,
+            p=ids["product"],
+        )
+    return ids

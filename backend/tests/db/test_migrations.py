@@ -51,3 +51,22 @@ def test_upgrade_backfills_a_default_location_for_existing_tenants(db_env):
         assert [tuple(r) for r in rows] == [("Main", True)]
     finally:
         drop_database(owner_url, name)
+
+
+def test_upgrade_backfills_currency_for_existing_tenants(db_env):
+    owner_url, _ = db_env
+    name = "stockpilot_test_currency"
+    recreate_database(owner_url, name)
+    url = owner_url.set(database=name)
+    try:
+        run_alembic(url, "upgrade", "0002")
+        engine = create_engine(url)
+        with engine.begin() as c:
+            c.execute(text("INSERT INTO tenants (name) VALUES ('Legacy')"))
+        run_alembic(url, "upgrade", "head")
+        with engine.connect() as c:
+            currencies = [r[0] for r in c.execute(text("SELECT currency FROM tenants"))]
+        engine.dispose()
+        assert currencies == ["NGN"]
+    finally:
+        drop_database(owner_url, name)
