@@ -4,11 +4,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
 
-from app.auth.deps import TenantScope, require_role
+from app.auth.deps import TenantScope, get_tenant_scope, require_role
 from app.auth.schemas import MemberOut, RoleChangeRequest, RoleChangeResponse
 from app.core.audit import write_audit
 from app.core.logging import current_request_id
 from app.models import Role
+from app.tenancy.schemas import TenantSettings, TenantSettingsUpdate
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
 
@@ -67,3 +68,40 @@ def change_role(
     )
     scope.session.commit()
     return RoleChangeResponse(user_id=user_id, role=body.role)
+
+
+@router.get("/settings", response_model=TenantSettings)
+def read_settings(
+    scope: Annotated[TenantScope, Depends(get_tenant_scope)],
+) -> TenantSettings:
+    currency = scope.session.execute(
+        text("SELECT currency FROM tenants WHERE id = :tenant"), {"tenant": scope.tenant_id}
+    ).scalar_one()
+    return TenantSettings(currency=currency)
+
+
+@router.patch("/settings", response_model=TenantSettings)
+def update_settings(
+    body: TenantSettingsUpdate,
+    scope: Annotated[TenantScope, Depends(require_role(Role.OWNER))],
+) -> TenantSettings:
+    previous = scope.session.execute(
+        text("SELECT currency FROM tenants WHERE id = :tenant"), {"tenant": scope.tenant_id}
+    ).scalar_one()
+    scope.session.execute(
+        text("UPDATE tenants SET currency = :currency WHERE id = :tenant"),
+        {"currency": body.currency.value, "tenant": scope.tenant_id},
+    )
+    write_audit(
+        scope.session,
+        action="tenant.currency_changed",
+        outcome="success",
+        tenant_id=scope.tenant_id,
+        actor_user_id=scope.user_id,
+        entity_type="tenant",
+        entity_id=str(scope.tenant_id),
+        request_id=current_request_id(),
+        details={"from": previous, "to": body.currency.value},
+    )
+    scope.session.commit()
+    return TenantSettings(currency=body.currency.value)
