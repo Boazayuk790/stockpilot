@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import MovementType
+from app.models.inventory import SourceType
 
 
 class InventoryError(Exception):
@@ -133,6 +134,8 @@ def _insert(
     reason: str | None,
     key: str | None,
     transfer_id: uuid.UUID | None,
+    source_type: SourceType | None = None,
+    source_id: uuid.UUID | None = None,
 ) -> Any:
     try:
         return session.execute(
@@ -140,8 +143,8 @@ def _insert(
                 """
                 INSERT INTO stock_movements
                   (id, tenant_id, product_id, location_id, movement_type, quantity, reason,
-                   idempotency_key, transfer_id, actor_user_id)
-                VALUES (:id, :t, :p, :l, :m, :q, :r, :k, :x, :a)
+                   idempotency_key, transfer_id, actor_user_id, source_type, source_id)
+                VALUES (:id, :t, :p, :l, :m, :q, :r, :k, :x, :a, :st, :si)
                 RETURNING id, product_id, location_id, movement_type, quantity, reason,
                           transfer_id, actor_user_id, created_at
                 """
@@ -157,6 +160,8 @@ def _insert(
                 "k": key,
                 "x": transfer_id,
                 "a": actor_id,
+                "st": source_type.value if source_type else None,
+                "si": source_id,
             },
         ).one()
     except IntegrityError as exc:
@@ -282,3 +287,41 @@ def record_transfer(
         _movement(in_row, _balance(session, tenant_id, product_id, to_location_id)),
         False,
     )
+
+
+def record_sourced_movement(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    product_id: uuid.UUID,
+    location_id: uuid.UUID,
+    movement_type: MovementType,
+    quantity: int,
+    reason: str | None,
+    source_type: SourceType,
+    source_id: uuid.UUID,
+) -> Movement:
+    """One ledger row linked to a business document (a sales order, a purchase receipt).
+
+    quantity is signed. There is no idempotency key: the document owns idempotency, and the
+    ledger rows it produces carry none. The caller commits, so a failure on any later line
+    rolls back every earlier one. Raises InsufficientStock, UnknownReference or
+    InactiveReference.
+    """
+    _require_active(session, tenant_id, product_id, [location_id])
+    row = _insert(
+        session,
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        product_id=product_id,
+        location_id=location_id,
+        movement_type=movement_type,
+        quantity=quantity,
+        reason=reason,
+        key=None,
+        transfer_id=None,
+        source_type=source_type,
+        source_id=source_id,
+    )
+    return _movement(row, _balance(session, tenant_id, product_id, location_id))
