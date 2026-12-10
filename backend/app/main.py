@@ -7,7 +7,7 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, catalog, health, tenants
+from app.api import auth, catalog, health, stock, tenants
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 
@@ -45,13 +45,14 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=origins,
         allow_methods=["GET", "POST", "PATCH"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
+        expose_headers=["X-Request-ID", "Idempotency-Key"],
     )
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(tenants.router)
     app.include_router(catalog.router)
+    app.include_router(stock.router)
     return app
 
 
