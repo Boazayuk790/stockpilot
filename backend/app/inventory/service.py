@@ -301,6 +301,7 @@ def record_sourced_movement(
     reason: str | None,
     source_type: SourceType,
     source_id: uuid.UUID,
+    require_active: bool = True,
 ) -> Movement:
     """One ledger row linked to a business document (a sales order, a purchase receipt).
 
@@ -308,8 +309,11 @@ def record_sourced_movement(
     ledger rows it produces carry none. The caller commits, so a failure on any later line
     rolls back every earlier one. Raises InsufficientStock, UnknownReference or
     InactiveReference.
+    Pass require_active=False only for compensating entries, which must reverse a sale even
+    if the product or location has been deactivated since.
     """
-    _require_active(session, tenant_id, product_id, [location_id])
+    if require_active:
+        _require_active(session, tenant_id, product_id, [location_id])
     row = _insert(
         session,
         tenant_id=tenant_id,

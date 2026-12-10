@@ -5,6 +5,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.audit import write_audit
+from app.core.db import set_db_context
 from app.inventory import service as inventory
 from app.models import MovementType
 from app.models.inventory import SourceType
@@ -370,3 +372,155 @@ def confirm_order(
         except inventory.UnknownReference as exc:
             raise UnknownReference(exc.what) from None
     return get_order(session, tenant_id, order_id)
+
+
+class OrderAlreadyCancelled(OrderError):
+    pass
+
+
+class CancelNotPermitted(OrderError):
+    pass
+
+
+_CANCEL_KEY_CONSTRAINT = "uq_sales_orders_tenant_id_cancel_idempotency_key"
+
+
+def _lock_for_cancel(session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> Any:
+    row = session.execute(
+        text(
+            "SELECT status, cancel_idempotency_key FROM sales_orders "
+            "WHERE id = :id AND tenant_id = :t FOR UPDATE"
+        ),
+        {"id": order_id, "t": tenant_id},
+    ).one_or_none()
+    if row is None:
+        raise OrderNotFound
+    return row
+
+
+def _compensate_sales(
+    session: Session, *, tenant_id: uuid.UUID, actor_id: uuid.UUID, order_id: uuid.UUID
+) -> int:
+    """Post one receipt per (product, location) that the order actually deducted.
+
+    Works from the ledger, not the order lines, so it can only reverse what really left stock.
+    Inactive products and locations are allowed: a deactivated product still gets its stock back.
+    """
+    rows = session.execute(
+        text(
+            """
+            SELECT product_id, location_id, -SUM(quantity) AS to_restore
+            FROM stock_movements
+            WHERE tenant_id = :t AND source_type = 'sales_order' AND source_id = :o
+              AND movement_type = 'sale'
+            GROUP BY product_id, location_id
+            HAVING SUM(quantity) < 0
+            ORDER BY product_id, location_id
+            """
+        ),
+        {"t": tenant_id, "o": order_id},
+    ).all()
+    for row in rows:
+        inventory.record_sourced_movement(
+            session,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            product_id=row.product_id,
+            location_id=row.location_id,
+            movement_type=MovementType.RECEIPT,
+            quantity=int(row.to_restore),
+            reason="Sales order cancelled",
+            source_type=SourceType.SALES_ORDER,
+            source_id=order_id,
+            require_active=False,
+        )
+    return len(rows)
+
+
+def cancel_order(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    key: str,
+    can_cancel_confirmed: bool,
+    request_id: str | None = None,
+) -> OrderOut:
+    """Cancel a draft (no stock effect) or a confirmed order (compensating receipts).
+
+    Same key on an already cancelled order returns it unchanged; any other key is a conflict.
+    Confirmation history is kept. The caller commits only if this returns.
+    """
+    order = _lock_for_cancel(session, tenant_id, order_id)
+    if order.status == "cancelled":
+        if order.cancel_idempotency_key == key:
+            return get_order(session, tenant_id, order_id)
+        raise OrderAlreadyCancelled
+    if order.status == "confirmed" and not can_cancel_confirmed:
+        raise CancelNotPermitted
+    previous = str(order.status)
+    try:
+        session.execute(
+            text(
+                """
+                UPDATE sales_orders
+                SET status = 'cancelled', cancelled_at = now(), cancelled_by_user_id = :a,
+                    cancel_idempotency_key = :k
+                WHERE id = :id AND tenant_id = :t
+                """
+            ),
+            {"a": actor_id, "k": key, "id": order_id, "t": tenant_id},
+        )
+    except IntegrityError as exc:
+        diag = getattr(exc.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) == _CANCEL_KEY_CONSTRAINT:
+            raise IdempotencyKeyConflict from None
+        raise
+    compensated = 0
+    if previous == "confirmed":
+        compensated = _compensate_sales(
+            session, tenant_id=tenant_id, actor_id=actor_id, order_id=order_id
+        )
+    write_audit(
+        session,
+        action="sales_order.cancelled",
+        outcome="success",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        entity_type="sales_order",
+        entity_id=str(order_id),
+        request_id=request_id,
+        details={"previous_status": previous, "compensated_lines": compensated},
+    )
+    return get_order(session, tenant_id, order_id)
+
+
+def record_denied_cancel(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    actor_role: str,
+    request_id: str | None = None,
+) -> None:
+    """Audit a refused cancel. Rolls back first, which releases the order row lock."""
+    session.rollback()
+    with session.begin():
+        set_db_context(session, tenant_id=tenant_id, user_id=actor_id)
+        write_audit(
+            session,
+            action="authz.denied",
+            outcome="failure",
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            entity_type="sales_order",
+            entity_id=str(order_id),
+            request_id=request_id,
+            details={
+                "operation": "sales_order.cancel",
+                "required_role": "manager",
+                "actual_role": actor_role,
+            },
+        )

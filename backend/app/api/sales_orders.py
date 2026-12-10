@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.auth.deps import TenantScope, get_tenant_scope, require_role
+from app.core.logging import current_request_id
 from app.models import Role
 from app.models.inventory import SalesOrderStatus
 from app.orders import service
@@ -37,6 +38,8 @@ def _http(exc: service.OrderError) -> HTTPException:
         return HTTPException(
             status.HTTP_409_CONFLICT, f"Insufficient stock for product {exc.product_id}"
         )
+    if isinstance(exc, service.OrderAlreadyCancelled):
+        return HTTPException(status.HTTP_409_CONFLICT, "Order is already cancelled")
     return HTTPException(status.HTTP_409_CONFLICT, "Order request conflicts with current state")
 
 
@@ -137,6 +140,37 @@ def confirm(order_id: uuid.UUID, scope: StaffWriter, idempotency_key: Idempotenc
             order_id=order_id,
             key=idempotency_key,
         )
+    except service.OrderError as exc:
+        raise _http(exc) from None
+    scope.session.commit()
+    return order
+
+
+@router.post("/{order_id}/cancel", response_model=OrderOut)
+def cancel(order_id: uuid.UUID, scope: StaffWriter, idempotency_key: IdempotencyKey) -> OrderOut:
+    request_id = current_request_id()
+    try:
+        order = service.cancel_order(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            key=idempotency_key,
+            can_cancel_confirmed=scope.role in (Role.MANAGER, Role.OWNER),
+            request_id=request_id,
+        )
+    except service.CancelNotPermitted:
+        service.record_denied_cancel(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            actor_role=scope.role.value,
+            request_id=request_id,
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Cancelling a confirmed order needs the manager role"
+        ) from None
     except service.OrderError as exc:
         raise _http(exc) from None
     scope.session.commit()
