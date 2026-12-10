@@ -99,7 +99,8 @@ def get_order(session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> Or
         text(
             """
             SELECT id, status, customer_name, currency, location_id, note,
-                   created_by_user_id, created_at, confirmed_at, confirmed_by_user_id
+                   created_by_user_id, created_at, confirmed_at, confirmed_by_user_id,
+                   cancelled_at, cancelled_by_user_id
             FROM sales_orders WHERE id = :id AND tenant_id = :t
             """
         ),

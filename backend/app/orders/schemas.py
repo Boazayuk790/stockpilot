@@ -66,6 +66,8 @@ class OrderOut(BaseModel):
     created_at: datetime
     confirmed_at: datetime | None
     confirmed_by_user_id: uuid.UUID | None
+    cancelled_at: datetime | None
+    cancelled_by_user_id: uuid.UUID | None
     items: list[OrderItemOut]
     total: int
 
