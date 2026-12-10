@@ -1,92 +1,57 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { api, type Me, type Member, type Role } from "./api";
+import type { Me } from "./api";
 import { useAuth } from "./auth-context";
+import Inventory from "./Inventory";
+import Locations from "./Locations";
+import Products from "./Products";
+import { atLeast } from "./roles";
+import Team from "./Team";
 
-const ROLES: Role[] = ["owner", "manager", "staff", "viewer"];
+type Tab = "inventory" | "products" | "locations" | "team";
+const LABELS: Record<Tab, string> = {
+  inventory: "Inventory",
+  products: "Products",
+  locations: "Locations",
+  team: "Team",
+};
 
 export default function Dashboard({ me }: { me: Me }) {
   const { signOut } = useAuth();
-  const [members, setMembers] = useState<Member[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const canList = me.role === "owner" || me.role === "manager";
-  const isOwner = me.role === "owner";
-
-  useEffect(() => {
-    if (!canList) return;
-    let cancelled = false;
-    api<Member[]>("/tenant/members")
-      .then((data) => {
-        if (!cancelled) setMembers(data);
-      })
-      .catch(() => {
-        if (!cancelled) setError("Could not load members.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canList, reloadKey]);
-
-  async function changeRole(userId: string, role: Role) {
-    setError(null);
-    try {
-      await api(`/tenant/members/${userId}/role`, { method: "PATCH", body: { role } });
-      setReloadKey((k) => k + 1);
-    } catch {
-      setError("Could not change that role.");
-    }
-  }
+  const [tab, setTab] = useState<Tab>("inventory");
+  const tabs: Tab[] = atLeast(me.role, "manager")
+    ? ["inventory", "products", "locations", "team"]
+    : ["inventory", "products", "locations"];
 
   return (
-    <main className="mx-auto mt-12 max-w-2xl space-y-6 p-4">
+    <main className="mx-auto mt-8 max-w-4xl space-y-6 p-4">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">StockPilot</h1>
-        <button className="text-sm underline" onClick={() => void signOut()}>
-          Sign out
-        </button>
+        <div className="flex items-center gap-4 text-sm">
+          <span>
+            Signed in as <strong>{me.role}</strong>
+          </span>
+          <button className="underline" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
       </header>
-      <p>
-        Signed in as <strong>{me.role}</strong>
-      </p>
-      {error && (
-        <p role="alert" className="text-sm text-red-700">
-          {error}
-        </p>
-      )}
-      {canList ? (
-        <table className="w-full text-left">
-          <thead>
-            <tr className="border-b">
-              <th className="py-2">Email</th>
-              <th>Role</th>
-            </tr>
-          </thead>
-          <tbody>
-            {members?.map((m) => (
-              <tr key={m.user_id} className="border-b">
-                <td className="py-2">{m.email}</td>
-                <td>
-                  {isOwner && m.user_id !== me.user_id ? (
-                    <select
-                      value={m.role}
-                      onChange={(e) => void changeRole(m.user_id, e.target.value as Role)}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    m.role
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p className="text-slate-600">Your role does not include the member list.</p>
-      )}
+      <nav className="flex gap-2 border-b" aria-label="Sections">
+        {tabs.map((t) => (
+          <button
+            key={t}
+            aria-current={tab === t ? "page" : undefined}
+            className={`px-3 py-2 ${tab === t ? "border-b-2 border-slate-900 font-medium" : "text-slate-600"}`}
+            onClick={() => setTab(t)}
+          >
+            {LABELS[t]}
+          </button>
+        ))}
+      </nav>
+      {tab === "inventory" && <Inventory me={me} />}
+      {tab === "products" && <Products me={me} />}
+      {tab === "locations" && <Locations me={me} />}
+      {tab === "team" && <Team me={me} />}
     </main>
   );
 }

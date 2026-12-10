@@ -74,17 +74,19 @@ interface Options {
   method?: string;
   body?: unknown;
   auth?: boolean;
+  headers?: Record<string, string>;
 }
 
 export async function api<T>(
   path: string,
-  { method = "GET", body, auth = true }: Options = {},
+  { method = "GET", body, auth = true, headers = {} }: Options = {},
 ): Promise<T> {
   const send = () =>
     fetch(`${BASE}${path}`, {
       method,
       headers: {
         "Content-Type": "application/json",
+        ...headers,
         ...(auth && tokens ? { Authorization: `Bearer ${tokens.access_token}` } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
