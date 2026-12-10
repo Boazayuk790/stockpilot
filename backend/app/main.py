@@ -7,7 +7,7 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, health, tenants
+from app.api import auth, catalog, health, tenants
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 
@@ -51,6 +51,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(tenants.router)
+    app.include_router(catalog.router)
     return app
 
 

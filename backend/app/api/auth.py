@@ -60,7 +60,7 @@ def register(body: RegisterRequest, session: SessionDep) -> service.RegisteredAc
     except EmailAlreadyRegistered:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered") from None
     except WeakPassword:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Weak password") from None
+        raise HTTPException(422, "Weak password") from None
 
 
 @router.post("/login", response_model=TokenResponse, dependencies=[Depends(login_limit)])
