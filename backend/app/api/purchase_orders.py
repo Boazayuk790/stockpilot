@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth.deps import TenantScope, get_tenant_scope, require_role
+from app.core.logging import current_request_id
 from app.models import Role
 from app.models.inventory import PurchaseOrderStatus
 from app.purchasing import service
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
 
 Reader = Annotated[TenantScope, Depends(get_tenant_scope)]
 StaffWriter = Annotated[TenantScope, Depends(require_role(Role.STAFF))]
+ManagerWriter = Annotated[TenantScope, Depends(require_role(Role.MANAGER))]
 
 
 def _http(exc: service.PurchaseError) -> HTTPException:
@@ -32,6 +34,14 @@ def _http(exc: service.PurchaseError) -> HTTPException:
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown {exc.what}")
     if isinstance(exc, service.InactiveReference):
         return HTTPException(status.HTTP_409_CONFLICT, f"The {exc.what} is inactive")
+    if isinstance(exc, service.PurchaseOrderEmpty):
+        return HTTPException(status.HTTP_409_CONFLICT, "Purchase order has no items")
+    if isinstance(exc, service.PurchaseOrderAlreadyCancelled):
+        return HTTPException(status.HTTP_409_CONFLICT, "Purchase order is already cancelled")
+    if isinstance(exc, service.PurchaseOrderHasReceipts):
+        return HTTPException(
+            status.HTTP_409_CONFLICT, "Purchase order has received goods and cannot be cancelled"
+        )
     return HTTPException(status.HTTP_409_CONFLICT, "Request conflicts with current state")
 
 
@@ -116,6 +126,52 @@ def delete_item(order_id: uuid.UUID, product_id: uuid.UUID, scope: StaffWriter) 
         order = service.remove_item(
             scope.session, tenant_id=scope.tenant_id, order_id=order_id, product_id=product_id
         )
+    except service.PurchaseError as exc:
+        raise _http(exc) from None
+    scope.session.commit()
+    return order
+
+
+@router.post("/{order_id}/place", response_model=PurchaseOrderOut)
+def place(order_id: uuid.UUID, scope: ManagerWriter) -> PurchaseOrderOut:
+    try:
+        order = service.place_order(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            request_id=current_request_id(),
+        )
+    except service.PurchaseError as exc:
+        raise _http(exc) from None
+    scope.session.commit()
+    return order
+
+
+@router.post("/{order_id}/cancel", response_model=PurchaseOrderOut)
+def cancel(order_id: uuid.UUID, scope: StaffWriter) -> PurchaseOrderOut:
+    request_id = current_request_id()
+    try:
+        order = service.cancel_order(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            can_cancel_ordered=scope.role in (Role.MANAGER, Role.OWNER),
+            request_id=request_id,
+        )
+    except service.CancelNotPermitted:
+        service.record_denied_cancel(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            actor_role=scope.role.value,
+            request_id=request_id,
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Cancelling a placed order needs the manager role"
+        ) from None
     except service.PurchaseError as exc:
         raise _http(exc) from None
     scope.session.commit()

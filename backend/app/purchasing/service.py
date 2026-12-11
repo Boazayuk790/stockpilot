@@ -4,6 +4,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.audit import write_audit
+from app.core.db import set_db_context
 from app.purchasing.schemas import (
     PurchaseItemOut,
     PurchaseOrderOut,
@@ -260,3 +262,154 @@ def list_orders(
         limit=limit,
         offset=offset,
     )
+
+
+class PurchaseOrderEmpty(PurchaseError):
+    pass
+
+
+class PurchaseOrderAlreadyCancelled(PurchaseError):
+    pass
+
+
+class PurchaseOrderHasReceipts(PurchaseError):
+    pass
+
+
+class PurchaseOrderNotOrderable(PurchaseError):
+    pass
+
+
+class CancelNotPermitted(PurchaseError):
+    pass
+
+
+def _lock_status(session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID) -> str:
+    """Row lock that serializes place, cancel, edits and (later) receiving."""
+    status = session.execute(
+        text("SELECT status FROM purchase_orders WHERE id = :id AND tenant_id = :t FOR UPDATE"),
+        {"id": order_id, "t": tenant_id},
+    ).scalar_one_or_none()
+    if status is None:
+        raise PurchaseOrderNotFound
+    return str(status)
+
+
+def place_order(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    request_id: str | None = None,
+) -> PurchaseOrderOut:
+    """draft -> ordered. The order needs at least one item and an active supplier."""
+    if _lock_status(session, tenant_id, order_id) != "draft":
+        raise PurchaseOrderNotDraft
+    supplier_id = session.execute(
+        text("SELECT supplier_id FROM purchase_orders WHERE id = :id AND tenant_id = :t"),
+        {"id": order_id, "t": tenant_id},
+    ).scalar_one()
+    _require_active(session, "supplier", tenant_id, supplier_id)
+    items = session.execute(
+        text(
+            "SELECT count(*) FROM purchase_order_items "
+            "WHERE tenant_id = :t AND purchase_order_id = :o"
+        ),
+        {"t": tenant_id, "o": order_id},
+    ).scalar_one()
+    if int(items) == 0:
+        raise PurchaseOrderEmpty
+    session.execute(
+        text(
+            "UPDATE purchase_orders SET status = 'ordered', ordered_at = now() "
+            "WHERE id = :id AND tenant_id = :t"
+        ),
+        {"id": order_id, "t": tenant_id},
+    )
+    write_audit(
+        session,
+        action="purchase_order.placed",
+        outcome="success",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        entity_type="purchase_order",
+        entity_id=str(order_id),
+        request_id=request_id,
+        details={"item_count": int(items)},
+    )
+    return get_order(session, tenant_id, order_id)
+
+
+def cancel_order(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    can_cancel_ordered: bool,
+    request_id: str | None = None,
+) -> PurchaseOrderOut:
+    """Cancel a draft, or an ordered order with nothing received. Never reverses stock."""
+    status = _lock_status(session, tenant_id, order_id)
+    if status == "cancelled":
+        raise PurchaseOrderAlreadyCancelled
+    if status in ("partially_received", "received"):
+        raise PurchaseOrderHasReceipts
+    received = session.execute(
+        text(
+            "SELECT COALESCE(SUM(received_quantity), 0) FROM purchase_order_items "
+            "WHERE tenant_id = :t AND purchase_order_id = :o"
+        ),
+        {"t": tenant_id, "o": order_id},
+    ).scalar_one()
+    if int(received) > 0:
+        raise PurchaseOrderHasReceipts
+    if status == "ordered" and not can_cancel_ordered:
+        raise CancelNotPermitted
+    session.execute(
+        text("UPDATE purchase_orders SET status = 'cancelled' WHERE id = :id AND tenant_id = :t"),
+        {"id": order_id, "t": tenant_id},
+    )
+    write_audit(
+        session,
+        action="purchase_order.cancelled",
+        outcome="success",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        entity_type="purchase_order",
+        entity_id=str(order_id),
+        request_id=request_id,
+        details={"previous_status": status},
+    )
+    return get_order(session, tenant_id, order_id)
+
+
+def record_denied_cancel(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    actor_role: str,
+    request_id: str | None = None,
+) -> None:
+    """Audit a refused cancel. Rolls back first, which releases the order row lock."""
+    session.rollback()
+    with session.begin():
+        set_db_context(session, tenant_id=tenant_id, user_id=actor_id)
+        write_audit(
+            session,
+            action="authz.denied",
+            outcome="failure",
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            entity_type="purchase_order",
+            entity_id=str(order_id),
+            request_id=request_id,
+            details={
+                "operation": "purchase_order.cancel",
+                "required_role": "manager",
+                "actual_role": actor_role,
+            },
+        )
