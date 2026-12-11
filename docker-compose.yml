@@ -55,6 +55,15 @@ services:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
 
+  beat:
+    build: { context: ./backend, target: dev }
+    command: celery -A app.worker.celery_app.celery_app beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
+    environment: *backend-env
+    volumes: ["./backend:/app"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
   migrate:
     build: { context: ./backend, target: dev }
     profiles: ["tools"]

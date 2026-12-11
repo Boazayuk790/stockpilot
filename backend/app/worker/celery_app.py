@@ -17,6 +17,12 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_time_limit=3600,
     result_expires=3600,
+    beat_schedule={
+        "scan-low-stock": {
+            "task": "alerts.scan_low_stock",
+            "schedule": 900.0,
+        },
+    },
 )
 
 
