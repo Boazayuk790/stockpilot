@@ -51,7 +51,7 @@ def test_downgrade_refuses_to_destroy_confirmation_history(db_env):
     url = owner_url.set(database=name)
     engine = None
     try:
-        run_alembic(url, "upgrade", "head")
+        run_alembic(url, "upgrade", "0004")
         engine = create_engine(url)
         order = seed_orders(engine, seed_tenant(engine))["sales_order"]
         with engine.begin() as c:
