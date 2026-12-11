@@ -1,8 +1,11 @@
 import { useState } from "react";
 
+import { api, type Me } from "./api";
 import { useApi } from "./hooks";
-import type { Page } from "./inventory-api";
+import { detailMessage, type Page } from "./inventory-api";
 import Pager, { PAGE_SIZE } from "./Pager";
+import ReceiveDialog from "./ReceiveDialog";
+import { atLeast } from "./roles";
 import { navigate, useRoute } from "./route";
 
 type Status = "draft" | "ordered" | "partially_received" | "received" | "cancelled";
@@ -79,10 +82,39 @@ function lineState(item: Item): string {
   return item.received_quantity >= item.quantity ? "Complete" : "Partial";
 }
 
-function Detail({ id, onBack }: { id: string; onBack: () => void }) {
-  const { data, failed } = useApi<Order>(`/purchase-orders/${id}`);
+function Detail({ id, me, onBack }: { id: string; me: Me; onBack: () => void }) {
+  const [reloadKey, setReloadKey] = useState(0);
+  const [confirm, setConfirm] = useState<"place" | "cancel" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState(false);
+  const { data, failed } = useApi<Order>(`/purchase-orders/${id}`, reloadKey);
   const ordered = data?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
   const received = data?.items.reduce((sum, i) => sum + i.received_quantity, 0) ?? 0;
+
+  // UI convenience only. The server enforces every rule.
+  const canPlace = data?.status === "draft" && atLeast(me.role, "manager");
+  const canCancel =
+    received === 0 &&
+    ((data?.status === "draft" && atLeast(me.role, "staff")) ||
+      (data?.status === "ordered" && atLeast(me.role, "manager")));
+  const canReceive =
+    (data?.status === "ordered" || data?.status === "partially_received") &&
+    atLeast(me.role, "staff");
+
+  async function act(kind: "place" | "cancel") {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/purchase-orders/${id}/${kind}`, { method: "POST" });
+    } catch (err) {
+      setError(detailMessage(err));
+    } finally {
+      setConfirm(null);
+      setBusy(false);
+      setReloadKey((k) => k + 1); // always reload: the order may have changed under us
+    }
+  }
 
   return (
     <section className="space-y-4">
@@ -111,6 +143,62 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
               Received {received} of {ordered} units
               {data.status === "partially_received" && ` (${ordered - received} outstanding)`}
             </p>
+          <div className="flex flex-wrap items-center gap-3 pt-2 text-sm">
+              {canPlace && confirm !== "place" && (
+                <button
+                  className="rounded bg-slate-900 px-3 py-1.5 text-white"
+                  onClick={() => setConfirm("place")}
+                >
+                  Place order
+                </button>
+              )}
+              {canReceive && (
+                <button
+                  className="rounded bg-slate-900 px-3 py-1.5 text-white"
+                  onClick={() => setReceiving(true)}
+                >
+                  Receive goods
+                </button>
+              )}
+              {canCancel && confirm !== "cancel" && (
+                <button className="text-red-700 underline" onClick={() => setConfirm("cancel")}>
+                  Cancel order
+                </button>
+              )}
+              {confirm && (
+                <span role="alertdialog" className="flex items-center gap-2">
+                  {confirm === "place"
+                    ? "Place this order with the supplier?"
+                    : "Cancel this order? This cannot be undone."}
+                  <button
+                    className="rounded bg-slate-900 px-3 py-1.5 text-white disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => void act(confirm)}
+                  >
+                    Yes
+                  </button>
+                  <button className="underline" disabled={busy} onClick={() => setConfirm(null)}>
+                    No
+                  </button>
+                </span>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-red-700">
+                {error}
+              </p>
+            )}
+            {receiving && (
+              <ReceiveDialog
+                orderId={id}
+                lines={data.items}
+                onClose={() => setReceiving(false)}
+                onDone={() => {
+                  setReceiving(false);
+                  setReloadKey((k) => k + 1);
+                }}
+              />
+            )}
           </header>
           {data.items.length === 0 ? (
             <p className="text-sm text-slate-600">This order has no items yet.</p>
@@ -161,7 +249,7 @@ function Detail({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
-export default function PurchaseOrders() {
+export default function PurchaseOrders({ me }: { me: Me }) {
   const [status, setStatus] = useState<Status | "">("");
   const [offset, setOffset] = useState(0);
   const [, selected = null] = useRoute();
@@ -170,7 +258,7 @@ export default function PurchaseOrders() {
     `/purchase-orders?limit=${PAGE_SIZE}&offset=${offset}` + (status ? `&status=${status}` : "");
   const { data, failed } = useApi<Page<Summary>>(path);
 
-  if (selected) return <Detail key={selected} id={selected} onBack={() => navigate("purchasing")} />;
+  if (selected) return <Detail key={selected} id={selected} me={me} onBack={() => navigate("purchasing")} />;
 
   return (
     <section className="space-y-4">

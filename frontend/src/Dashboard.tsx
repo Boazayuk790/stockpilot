@@ -54,7 +54,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </nav>
       {tab === "inventory" && <Inventory me={me} />}
       {tab === "alerts" && <Alerts me={me} />}
-      {tab === "purchasing" && <PurchaseOrders />}
+      {tab === "purchasing" && <PurchaseOrders me={me} />}
       {tab === "products" && <Products me={me} />}
       {tab === "locations" && <Locations me={me} />}
       {tab === "team" && <Team me={me} />}
