@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -115,3 +116,101 @@ def acknowledge_alert(
         details={"product_id": str(row.product_id)},
     )
     return get_alert(session, tenant_id, alert_id)
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    opened: int
+    refreshed: int
+    resolved: int
+
+
+# The three statements below each inline the same low-stock CTE (the /stock/levels rule:
+# tracked, active, on hand <= reorder point). Keep them identical; the scan tests catch drift.
+def evaluate_alerts(session: Session, tenant_id: uuid.UUID) -> ScanResult:
+    """Open, refresh and resolve low-stock alerts for one tenant.
+
+    Runs under the caller's tenant context (RLS applies). Never commits.
+    Safe to run concurrently: the partial unique index plus ON CONFLICT DO NOTHING
+    prevent duplicate active alerts, and row locks give each change one owner.
+    """
+    params = {"t": tenant_id}
+    resolved = session.execute(
+        text(
+            """
+            WITH low AS (
+                SELECT p.id AS product_id, p.reorder_point,
+                       CAST(COALESCE(SUM(m.quantity), 0) AS integer) AS on_hand
+                FROM products p
+                LEFT JOIN stock_movements m
+                  ON m.product_id = p.id AND m.tenant_id = p.tenant_id
+                WHERE p.tenant_id = :t AND p.is_active AND p.reorder_point > 0
+                GROUP BY p.id, p.reorder_point
+                HAVING COALESCE(SUM(m.quantity), 0) <= p.reorder_point
+            )            UPDATE alerts a SET status = 'resolved', resolved_at = now()
+            WHERE a.tenant_id = :t AND a.status IN ('open', 'acknowledged')
+              AND NOT EXISTS (SELECT 1 FROM low l WHERE l.product_id = a.product_id)
+            RETURNING a.id
+            """
+        ),
+        params,
+    ).all()
+    refreshed = session.execute(
+        text(
+            """
+            WITH low AS (
+                SELECT p.id AS product_id, p.reorder_point,
+                       CAST(COALESCE(SUM(m.quantity), 0) AS integer) AS on_hand
+                FROM products p
+                LEFT JOIN stock_movements m
+                  ON m.product_id = p.id AND m.tenant_id = p.tenant_id
+                WHERE p.tenant_id = :t AND p.is_active AND p.reorder_point > 0
+                GROUP BY p.id, p.reorder_point
+                HAVING COALESCE(SUM(m.quantity), 0) <= p.reorder_point
+            )            UPDATE alerts a SET on_hand = l.on_hand
+            FROM low l
+            WHERE a.tenant_id = :t AND a.product_id = l.product_id
+              AND a.status IN ('open', 'acknowledged') AND a.on_hand <> l.on_hand
+            RETURNING a.id
+            """
+        ),
+        params,
+    ).all()
+    opened = session.execute(
+        text(
+            """
+            WITH low AS (
+                SELECT p.id AS product_id, p.reorder_point,
+                       CAST(COALESCE(SUM(m.quantity), 0) AS integer) AS on_hand
+                FROM products p
+                LEFT JOIN stock_movements m
+                  ON m.product_id = p.id AND m.tenant_id = p.tenant_id
+                WHERE p.tenant_id = :t AND p.is_active AND p.reorder_point > 0
+                GROUP BY p.id, p.reorder_point
+                HAVING COALESCE(SUM(m.quantity), 0) <= p.reorder_point
+            )            INSERT INTO alerts (tenant_id, product_id, status, on_hand, reorder_point)
+            SELECT :t, l.product_id, 'open', l.on_hand, l.reorder_point FROM low l
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """
+        ),
+        params,
+    ).all()
+    result = ScanResult(opened=len(opened), refreshed=len(refreshed), resolved=len(resolved))
+    if result.opened or result.resolved:
+        write_audit(
+            session,
+            action="alerts.scanned",
+            outcome="success",
+            tenant_id=tenant_id,
+            actor_user_id=None,
+            entity_type="tenant",
+            entity_id=str(tenant_id),
+            request_id=None,
+            details={
+                "opened": result.opened,
+                "refreshed": result.refreshed,
+                "resolved": result.resolved,
+            },
+        )
+    return result
