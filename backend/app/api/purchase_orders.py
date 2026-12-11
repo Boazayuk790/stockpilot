@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.auth.deps import TenantScope, get_tenant_scope, require_role
 from app.core.logging import current_request_id
@@ -14,6 +14,8 @@ from app.purchasing.schemas import (
     PurchaseOrderOut,
     PurchaseOrderPage,
     PurchaseOrderUpdate,
+    PurchaseReceiptOut,
+    ReceiveIn,
 )
 
 router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
@@ -21,6 +23,7 @@ router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
 Reader = Annotated[TenantScope, Depends(get_tenant_scope)]
 StaffWriter = Annotated[TenantScope, Depends(require_role(Role.STAFF))]
 ManagerWriter = Annotated[TenantScope, Depends(require_role(Role.MANAGER))]
+IdempotencyKey = Annotated[str, Header(min_length=1, max_length=128)]
 
 
 def _http(exc: service.PurchaseError) -> HTTPException:
@@ -41,6 +44,22 @@ def _http(exc: service.PurchaseError) -> HTTPException:
     if isinstance(exc, service.PurchaseOrderHasReceipts):
         return HTTPException(
             status.HTTP_409_CONFLICT, "Purchase order has received goods and cannot be cancelled"
+        )
+    if isinstance(exc, service.PurchaseOrderNotReceivable):
+        return HTTPException(status.HTTP_409_CONFLICT, "Purchase order is not open for receiving")
+    if isinstance(exc, service.IdempotencyKeyConflict):
+        return HTTPException(
+            status.HTTP_409_CONFLICT, "Idempotency-Key was already used with a different request"
+        )
+    if isinstance(exc, service.ProductNotOnOrder):
+        return HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Product {exc.product_id} is not on this purchase order",
+        )
+    if isinstance(exc, service.OverReceived):
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Cannot receive more than ordered for product {exc.product_id}",
         )
     return HTTPException(status.HTTP_409_CONFLICT, "Request conflicts with current state")
 
@@ -176,3 +195,32 @@ def cancel(order_id: uuid.UUID, scope: StaffWriter) -> PurchaseOrderOut:
         raise _http(exc) from None
     scope.session.commit()
     return order
+
+
+@router.post(
+    "/{order_id}/receive", status_code=status.HTTP_201_CREATED, response_model=PurchaseReceiptOut
+)
+def receive(
+    order_id: uuid.UUID,
+    body: ReceiveIn,
+    scope: StaffWriter,
+    response: Response,
+    idempotency_key: IdempotencyKey,
+) -> PurchaseReceiptOut:
+    try:
+        receipt, replayed = service.receive_goods(
+            scope.session,
+            tenant_id=scope.tenant_id,
+            actor_id=scope.user_id,
+            order_id=order_id,
+            location_id=body.location_id,
+            lines=[(line.product_id, line.quantity) for line in body.lines],
+            key=idempotency_key,
+            request_id=current_request_id(),
+        )
+    except service.PurchaseError as exc:
+        raise _http(exc) from None
+    scope.session.commit()
+    if replayed:
+        response.status_code = status.HTTP_200_OK
+    return receipt

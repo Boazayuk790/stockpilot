@@ -2,15 +2,21 @@ import uuid
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.audit import write_audit
 from app.core.db import set_db_context
+from app.inventory import service as inventory
+from app.models import MovementType
+from app.models.inventory import SourceType
 from app.purchasing.schemas import (
     PurchaseItemOut,
     PurchaseOrderOut,
     PurchaseOrderPage,
     PurchaseOrderSummary,
+    PurchaseReceiptOut,
+    ReceiptLineOut,
 )
 
 
@@ -45,6 +51,7 @@ class InactiveReference(PurchaseError):
 _ACTIVE_SQL = {
     "product": "SELECT is_active FROM products WHERE id = :id AND tenant_id = :t",
     "supplier": "SELECT is_active FROM suppliers WHERE id = :id AND tenant_id = :t",
+    "location": "SELECT is_active FROM locations WHERE id = :id AND tenant_id = :t",
 }
 
 
@@ -413,3 +420,220 @@ def record_denied_cancel(
                 "actual_role": actor_role,
             },
         )
+
+
+class PurchaseOrderNotReceivable(PurchaseError):
+    pass
+
+
+class IdempotencyKeyConflict(PurchaseError):
+    pass
+
+
+class ProductNotOnOrder(PurchaseError):
+    def __init__(self, product_id: uuid.UUID) -> None:
+        super().__init__(str(product_id))
+        self.product_id = product_id
+
+
+class OverReceived(PurchaseError):
+    def __init__(self, product_id: uuid.UUID) -> None:
+        super().__init__(str(product_id))
+        self.product_id = product_id
+
+
+_RECEIPT_KEY_CONSTRAINT = "uq_purchase_receipts_tenant_id_idempotency_key"
+_RECEIVED_CHECK = "ck_purchase_order_items_received_within_ordered"
+
+
+def _constraint(exc: IntegrityError) -> str:
+    diag = getattr(exc.orig, "diag", None)
+    return str(getattr(diag, "constraint_name", "") or "")
+
+
+def get_receipt(
+    session: Session, tenant_id: uuid.UUID, receipt_id: uuid.UUID
+) -> PurchaseReceiptOut:
+    header = session.execute(
+        text(
+            """
+            SELECT r.id, r.purchase_order_id, o.status AS order_status, r.location_id,
+                   r.received_by_user_id, r.created_at
+            FROM purchase_receipts r
+            JOIN purchase_orders o ON o.id = r.purchase_order_id AND o.tenant_id = r.tenant_id
+            WHERE r.id = :id AND r.tenant_id = :t
+            """
+        ),
+        {"id": receipt_id, "t": tenant_id},
+    ).one()
+    rows = session.execute(
+        text(
+            """
+            SELECT i.product_id, p.sku, p.name, l.quantity
+            FROM purchase_receipt_lines l
+            JOIN purchase_order_items i
+              ON i.id = l.purchase_order_item_id AND i.tenant_id = l.tenant_id
+            JOIN products p ON p.id = i.product_id AND p.tenant_id = i.tenant_id
+            WHERE l.receipt_id = :id AND l.tenant_id = :t
+            ORDER BY p.sku, i.product_id
+            """
+        ),
+        {"id": receipt_id, "t": tenant_id},
+    ).all()
+    return PurchaseReceiptOut(
+        **header._mapping, lines=[ReceiptLineOut.model_validate(r._mapping) for r in rows]
+    )
+
+
+def receive_goods(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    order_id: uuid.UUID,
+    location_id: uuid.UUID,
+    lines: list[tuple[uuid.UUID, int]],
+    key: str,
+    request_id: str | None = None,
+) -> tuple[PurchaseReceiptOut, bool]:
+    """Receive goods against an order in one transaction. Returns (receipt, replayed).
+
+    Every line is validated before the first write, and the caller commits only if this
+    returns. Same key and same request returns the original receipt; any other use of the key
+    is a conflict. Replays are answered before the status check, so they survive the order
+    becoming fully received.
+    """
+    status = _lock_status(session, tenant_id, order_id)
+    requested = dict(lines)
+    existing = session.execute(
+        text(
+            "SELECT id, purchase_order_id, location_id FROM purchase_receipts "
+            "WHERE tenant_id = :t AND idempotency_key = :k"
+        ),
+        {"t": tenant_id, "k": key},
+    ).one_or_none()
+    if existing is not None:
+        if existing.purchase_order_id != order_id or existing.location_id != location_id:
+            raise IdempotencyKeyConflict
+        previous = get_receipt(session, tenant_id, existing.id)
+        if {line.product_id: line.quantity for line in previous.lines} != requested:
+            raise IdempotencyKeyConflict
+        return previous, True
+
+    if status not in ("ordered", "partially_received"):
+        raise PurchaseOrderNotReceivable
+    _require_active(session, "location", tenant_id, location_id)
+    items = {
+        row.product_id: row
+        for row in session.execute(
+            text(
+                """
+                SELECT id, product_id, quantity, received_quantity
+                FROM purchase_order_items
+                WHERE tenant_id = :t AND purchase_order_id = :o
+                ORDER BY product_id FOR UPDATE
+                """
+            ),
+            {"t": tenant_id, "o": order_id},
+        ).all()
+    }
+    ordered_lines = sorted(requested.items())
+    for product_id, quantity in ordered_lines:
+        item = items.get(product_id)
+        if item is None:
+            raise ProductNotOnOrder(product_id)
+        if quantity > item.quantity - item.received_quantity:
+            raise OverReceived(product_id)
+
+    receipt_id = uuid.uuid4()
+    try:
+        session.execute(
+            text(
+                """
+                INSERT INTO purchase_receipts
+                  (id, tenant_id, purchase_order_id, location_id, idempotency_key,
+                   received_by_user_id)
+                VALUES (:id, :t, :o, :l, :k, :a)
+                """
+            ),
+            {
+                "id": receipt_id,
+                "t": tenant_id,
+                "o": order_id,
+                "l": location_id,
+                "k": key,
+                "a": actor_id,
+            },
+        )
+    except IntegrityError as exc:
+        if _constraint(exc) == _RECEIPT_KEY_CONSTRAINT:
+            raise IdempotencyKeyConflict from None
+        raise
+    for product_id, quantity in ordered_lines:
+        item = items[product_id]
+        session.execute(
+            text(
+                """
+                INSERT INTO purchase_receipt_lines
+                  (tenant_id, receipt_id, purchase_order_item_id, quantity)
+                VALUES (:t, :r, :i, :q)
+                """
+            ),
+            {"t": tenant_id, "r": receipt_id, "i": item.id, "q": quantity},
+        )
+        # Goods that arrived are received even if the product was deactivated since.
+        inventory.record_sourced_movement(
+            session,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            product_id=product_id,
+            location_id=location_id,
+            movement_type=MovementType.RECEIPT,
+            quantity=quantity,
+            reason=None,
+            source_type=SourceType.PURCHASE_RECEIPT,
+            source_id=receipt_id,
+            require_active=False,
+        )
+        try:
+            session.execute(
+                text(
+                    "UPDATE purchase_order_items "
+                    "SET received_quantity = received_quantity + :q "
+                    "WHERE id = :i AND tenant_id = :t"
+                ),
+                {"q": quantity, "i": item.id, "t": tenant_id},
+            )
+        except IntegrityError as exc:
+            if _constraint(exc) == _RECEIVED_CHECK:
+                raise OverReceived(product_id) from None
+            raise
+
+    complete = session.execute(
+        text(
+            "SELECT bool_and(received_quantity >= quantity) FROM purchase_order_items "
+            "WHERE tenant_id = :t AND purchase_order_id = :o"
+        ),
+        {"t": tenant_id, "o": order_id},
+    ).scalar_one()
+    new_status = "received" if complete else "partially_received"
+    session.execute(
+        text("UPDATE purchase_orders SET status = :s WHERE id = :id AND tenant_id = :t"),
+        {"s": new_status, "id": order_id, "t": tenant_id},
+    )
+    write_audit(
+        session,
+        action="purchase_order.received",
+        outcome="success",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        entity_type="purchase_order",
+        entity_id=str(order_id),
+        request_id=request_id,
+        details={
+            "receipt_id": str(receipt_id),
+            "line_count": len(ordered_lines),
+            "status_after": new_status,
+        },
+    )
+    return get_receipt(session, tenant_id, receipt_id), False

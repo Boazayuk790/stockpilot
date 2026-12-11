@@ -86,3 +86,37 @@ class PurchaseOrderPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ReceiveLineIn(_Strict):
+    product_id: uuid.UUID
+    quantity: Quantity
+
+
+class ReceiveIn(_Strict):
+    location_id: uuid.UUID
+    lines: Annotated[list[ReceiveLineIn], Field(min_length=1, max_length=100)]
+
+    @model_validator(mode="after")
+    def _unique_products(self) -> Self:
+        ids = [line.product_id for line in self.lines]
+        if len(ids) != len(set(ids)):
+            raise ValueError("each product may appear only once")
+        return self
+
+
+class ReceiptLineOut(BaseModel):
+    product_id: uuid.UUID
+    sku: str
+    name: str
+    quantity: int
+
+
+class PurchaseReceiptOut(BaseModel):
+    id: uuid.UUID
+    purchase_order_id: uuid.UUID
+    order_status: PurchaseOrderStatus  # the order's status now, which may be newer on a replay
+    location_id: uuid.UUID
+    received_by_user_id: uuid.UUID
+    created_at: datetime
+    lines: list[ReceiptLineOut]
