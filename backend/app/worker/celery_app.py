@@ -4,7 +4,12 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
-celery_app = Celery("stockpilot", broker=settings.redis_url, backend=settings.redis_url)
+celery_app = Celery(
+    "stockpilot",
+    broker=settings.redis_url,
+    backend=settings.redis_url,
+    include=["app.alerts.tasks"],
+)
 celery_app.conf.update(
     timezone="UTC",
     task_acks_late=True,
