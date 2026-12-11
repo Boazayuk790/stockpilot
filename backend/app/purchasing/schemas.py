@@ -1,0 +1,88 @@
+import uuid
+from datetime import date, datetime
+from typing import Annotated, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from app.models.inventory import PurchaseOrderStatus
+
+Quantity = Annotated[int, Field(gt=0, le=1_000_000)]
+Money = Annotated[int, Field(ge=0, le=100_000_000_000)]  # integer minor units
+Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PurchaseOrderCreate(_Strict):
+    supplier_id: uuid.UUID
+    expected_date: date | None = None
+    note: Note | None = None
+
+
+class PurchaseOrderUpdate(_Strict):
+    """Only the fields that are sent change. Null clears expected_date and note."""
+
+    supplier_id: uuid.UUID | None = None
+    expected_date: date | None = None
+    note: Note | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("no fields to update")
+        if "supplier_id" in self.model_fields_set and self.supplier_id is None:
+            raise ValueError("supplier_id cannot be null")
+        return self
+
+
+class PurchaseItemIn(_Strict):
+    quantity: Quantity
+    unit_cost: Money
+
+
+class PurchaseItemOut(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    sku: str
+    name: str
+    quantity: int
+    unit_cost: int
+    received_quantity: int
+    line_total: int
+
+
+class PurchaseOrderOut(BaseModel):
+    id: uuid.UUID
+    status: PurchaseOrderStatus
+    supplier_id: uuid.UUID
+    supplier_name: str
+    currency: str
+    expected_date: date | None
+    note: str | None
+    created_by_user_id: uuid.UUID
+    created_at: datetime
+    ordered_at: datetime | None
+    items: list[PurchaseItemOut]
+    total: int
+
+
+class PurchaseOrderSummary(BaseModel):
+    id: uuid.UUID
+    status: PurchaseOrderStatus
+    supplier_id: uuid.UUID
+    supplier_name: str
+    currency: str
+    expected_date: date | None
+    created_at: datetime
+    ordered_at: datetime | None
+    item_count: int
+    total: int
+
+
+class PurchaseOrderPage(BaseModel):
+    items: list[PurchaseOrderSummary]
+    total: int
+    limit: int
+    offset: int
