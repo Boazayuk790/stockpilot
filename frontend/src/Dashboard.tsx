@@ -2,15 +2,17 @@ import { useState } from "react";
 
 import type { Me } from "./api";
 import { useAuth } from "./auth-context";
+import Alerts from "./Alerts";
 import Inventory from "./Inventory";
 import Locations from "./Locations";
 import Products from "./Products";
 import { atLeast } from "./roles";
 import Team from "./Team";
 
-type Tab = "inventory" | "products" | "locations" | "team";
+type Tab = "inventory" | "alerts" | "products" | "locations" | "team";
 const LABELS: Record<Tab, string> = {
   inventory: "Inventory",
+  alerts: "Alerts",
   products: "Products",
   locations: "Locations",
   team: "Team",
@@ -20,8 +22,8 @@ export default function Dashboard({ me }: { me: Me }) {
   const { signOut } = useAuth();
   const [tab, setTab] = useState<Tab>("inventory");
   const tabs: Tab[] = atLeast(me.role, "manager")
-    ? ["inventory", "products", "locations", "team"]
-    : ["inventory", "products", "locations"];
+    ? ["inventory", "alerts", "products", "locations", "team"]
+    : ["inventory", "alerts", "products", "locations"];
 
   return (
     <main className="mx-auto mt-8 max-w-4xl space-y-6 p-4">
@@ -49,6 +51,7 @@ export default function Dashboard({ me }: { me: Me }) {
         ))}
       </nav>
       {tab === "inventory" && <Inventory me={me} />}
+      {tab === "alerts" && <Alerts me={me} />}
       {tab === "products" && <Products me={me} />}
       {tab === "locations" && <Locations me={me} />}
       {tab === "team" && <Team me={me} />}
