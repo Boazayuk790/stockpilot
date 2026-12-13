@@ -107,3 +107,16 @@ def mase(actual, forecast, mask, train, train_mask) -> float:
 def rmsse(actual, forecast, mask, train, train_mask) -> float:
     """Mean of per-series RMSSE over series where it is defined (unweighted)."""
     return _mean_defined(rmsse_per_series(actual, forecast, mask, train, train_mask))
+
+
+def bias(actual, forecast, mask) -> float:
+    """Sum of (forecast - actual) over the sum of actuals, on-sale cells.
+
+    Positive means over-forecasting in total, negative means under-forecasting.
+    NaN when nothing was sold. Errors of opposite sign can cancel out.
+    """
+    actual, forecast, mask = _cells(actual, forecast, mask)
+    total = actual[mask].sum()
+    if total == 0:
+        return float("nan")
+    return float((forecast - actual)[mask].sum() / total)
