@@ -24,6 +24,7 @@ from stockpilot_ml.split import Split
 
 REFERENCE = "moving_average_28"
 METRICS = ("mae", "rmsse", "bias")
+FORECAST_DIR = REPO_ROOT / "ml" / "data" / "forecasts"
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class ModelWindow:
     scored_cells: int
     on_sale_cells: int
     seconds: float
+    forecasts: dict[str, np.ndarray] | None = None
 
 
 def score_window(
@@ -64,7 +66,7 @@ def score_window(
     }
     return ModelWindow(
         split, scores, evaluation.scored_cells, evaluation.on_sale_cells,
-        time.perf_counter() - started,
+        time.perf_counter() - started, forecasts,
     )  # fmt: skip
 
 
@@ -118,6 +120,19 @@ def peak_memory_gb() -> float:
     import resource
 
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2
+
+
+def save_forecasts(window: ModelWindow, path: Path) -> None:
+    """Save every forecast of a window (float64, exactly as scored) for offline analysis."""
+    if window.forecasts is None:
+        raise ValueError("This window has no forecasts to save")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **window.forecasts)
+
+
+def load_forecasts(path: Path) -> dict[str, np.ndarray]:
+    with np.load(path) as stored:
+        return {name: stored[name] for name in stored.files}
 
 
 def _table(header: list[str], rows: list[list[str]]) -> list[str]:
@@ -197,6 +212,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--history", type=int, default=365, help="training days before a window")
     parser.add_argument("--rounds", type=int, default=300)
     parser.add_argument("--only", type=int, help="run only this window number; writes no report")
+    parser.add_argument("--save-forecasts", action="store_true", help="keep forecasts in ml/data")
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
     args = parser.parse_args(argv)
 
@@ -217,11 +233,17 @@ def main(argv: list[str]) -> int:
             f"{split.valid_days[0]} to {split.valid_days[-1]}: {window.seconds:.0f} s", flush=True
         )
         windows.append(window)
+        if args.save_forecasts:
+            name = f"model_{args.history}d_{split.valid_days[0]}.npz"
+            save_forecasts(window, FORECAST_DIR / name)
     report = render_model_report(windows, args.history, args.rounds, peak_memory_gb())
     print(report)
     if args.only is None:
         path = REPO_ROOT / "experiments" / f"model_{args.history}d.md"
-        path.write_text(report, encoding="utf-8", newline="\n")
+        if path.exists():
+            print(f"{path.name} already exists and was left unchanged")
+        else:
+            path.write_text(report, encoding="utf-8", newline="\n")
     return 0
 
 

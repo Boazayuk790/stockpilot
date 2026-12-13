@@ -142,3 +142,11 @@ def test_report_documents_the_method_bias_and_holdout():
 
 def test_peak_memory_is_positive():
     assert peak_memory_gb() > 0
+
+
+def test_each_window_keeps_the_forecasts_it_was_scored_on(scored):
+    sales, mask, calendar, splits, windows = scored
+    for window in windows:
+        assert set(window.forecasts) == set(window.scores)
+        for forecast in window.forecasts.values():
+            assert forecast.shape == (len(sales), 28)
