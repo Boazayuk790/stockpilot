@@ -120,11 +120,18 @@ def forecast_window(
     split: Split,
     history_days: int = 365,
     num_rounds: int = 300,
+    configs: tuple[str, ...] | None = None,
 ) -> dict[str, np.ndarray]:
-    """Train each configuration on the window's history and forecast its validation days.
+    """Train the chosen configurations on the window's history and forecast its validation days.
 
-    Returns {config: series x validation days}, all finite and non-negative.
+    `configs` defaults to all of them. Returns {config: series x validation days}, all finite
+    and non-negative.
     """
+    configs = tuple(CONFIGS) if configs is None else tuple(configs)
+    if not configs or any(name not in CONFIGS for name in configs):
+        raise ValueError(
+            f"configs must be a non-empty subset of {list(CONFIGS)}, got {list(configs)}"
+        )
     train_sales, train_mask = _train_view(sales, mask, split)
     features, labels = _training_rows(
         train_sales, train_mask, prices, calendar, split, history_days
@@ -132,7 +139,8 @@ def forecast_window(
     valid_days = list(split.valid_days)
     future = _feature_matrix(train_sales, train_mask, prices, calendar, valid_days)
     forecasts = {}
-    for name, columns in CONFIGS.items():
+    for name in configs:
+        columns = CONFIGS[name]
         keep = [FEATURE_COLUMNS.index(column) for column in columns]
         categorical = [columns.index(column) for column in CATEGORICAL]
         dataset = lgb.Dataset(
