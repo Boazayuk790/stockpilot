@@ -9,6 +9,7 @@ import pandas as pd
 
 from stockpilot_ml.baselines import moving_average_forecast
 from stockpilot_ml.diagnostics import series_profile
+from stockpilot_ml.metrics import bias, mae, rmsse
 
 PROFILE_DAYS = 365
 MODEL = "lgbm_past_only"
@@ -71,4 +72,60 @@ def coverage(valid_on_sale, cells, profile: pd.DataFrame) -> dict:
         "excluded_series": int(lost_series.sum()),
         "excluded_cells": int(dropped.sum()),
         "excluded_by_group": by_group,
+    }
+
+
+def _group_sums(actual, forecast, cells) -> dict:
+    """Sums over the given cells, so windows can be pooled exactly."""
+    error = np.where(cells, forecast - actual, 0.0)
+    return {
+        "abs": float(np.abs(error).sum()),
+        "err": float(error.sum()),
+        "actual": float(np.where(cells, actual, 0.0).sum()),
+        "cells": int(cells.sum()),
+    }
+
+
+def score_window(actual, valid_on_sale, train, train_mask, forecasts) -> dict:
+    """Score every forecast on the common cells of one window.
+
+    Returns scores (MAE, RMSSE, bias), the coverage report, and `parts`: per forecast, each
+    series' absolute error and sums for the groups all, routed, intermittent and low_volume.
+    Groups come from training days only.
+    """
+    actual = np.asarray(actual, dtype=float)
+    valid_on_sale = np.asarray(valid_on_sale, dtype=bool)
+    train = np.asarray(train, dtype=float)
+    train_mask = np.asarray(train_mask, dtype=bool)
+    shapes = {actual.shape, valid_on_sale.shape, *(np.shape(f) for f in forecasts.values())}
+    if len(shapes) != 1 or train.shape[0] != actual.shape[0]:
+        raise ValueError(f"actual, mask and forecasts must share one shape, got {shapes}")
+
+    cells = common_cells(valid_on_sale, forecasts)
+    profile = series_profile(train, train_mask, days=PROFILE_DAYS)
+    rows = {
+        "all": np.ones(len(actual), dtype=bool),
+        "routed": routing_mask(train, train_mask),
+        "intermittent": (profile["demand"] == "intermittent").to_numpy(),
+        "low_volume": (profile["volume"] == "low").to_numpy(),
+    }
+    scores, parts = {}, {}
+    for name, forecast in forecasts.items():
+        filled = np.nan_to_num(forecast, nan=0.0)  # cells outside `cells` are never read
+        scores[name] = {
+            "mae": mae(actual, filled, cells),
+            "rmsse": rmsse(actual, filled, cells, train, train_mask),
+            "bias": bias(actual, filled, cells),
+        }
+        parts[name] = {
+            "series_abs_error": np.where(cells, np.abs(filled - actual), 0.0).sum(axis=1),
+            "groups": {
+                group: _group_sums(actual, filled, cells & select[:, None])
+                for group, select in rows.items()
+            },
+        }
+    return {
+        "scores": scores,
+        "coverage": coverage(valid_on_sale, cells, profile),
+        "parts": parts,
     }
