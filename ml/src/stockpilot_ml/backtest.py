@@ -7,6 +7,7 @@ uses the last 365 training days. Missing evidence stays NaN and is never filled 
 import numpy as np
 import pandas as pd
 
+from stockpilot_ml.backtest_gates import N_WINDOWS, check_gates, paired_bootstrap_ci
 from stockpilot_ml.baselines import moving_average_forecast
 from stockpilot_ml.diagnostics import series_profile
 from stockpilot_ml.metrics import bias, mae, rmsse
@@ -128,4 +129,69 @@ def score_window(actual, valid_on_sale, train, train_mask, forecasts) -> dict:
         "scores": scores,
         "coverage": coverage(valid_on_sale, cells, profile),
         "parts": parts,
+    }
+
+
+REFERENCE = "moving_average_28"
+SEGMENTS = ("intermittent", "low_volume")
+
+
+def _pooled_group(results, name, group) -> dict:
+    """Sums of one group over all windows, so pooled rates are exact."""
+    total = {"abs": 0.0, "err": 0.0, "actual": 0.0, "cells": 0}
+    for result in results:
+        part = result["parts"][name]["groups"][group]
+        for key in total:
+            total[key] += part[key]
+    return total
+
+
+def _rate(numerator: float, denominator: float) -> float:
+    return numerator / denominator if denominator > 0 else float("nan")
+
+
+def gate_inputs(results, name) -> dict:
+    """One forecast's side of `check_gates`: per-window scores, plus routed-series bias and
+    segment MAE and bias pooled from sums. A segment with no cells is left out."""
+    routed = _pooled_group(results, name, "routed")
+    segments = {}
+    for group in SEGMENTS:
+        pooled = _pooled_group(results, name, group)
+        if pooled["cells"] > 0:
+            segments[group] = {
+                "mae": pooled["abs"] / pooled["cells"],
+                "bias": _rate(pooled["err"], pooled["actual"]),
+            }
+    return {
+        "mae": [r["scores"][name]["mae"] for r in results],
+        "rmsse": [r["scores"][name]["rmsse"] for r in results],
+        "bias": [r["scores"][name]["bias"] for r in results],
+        "routed_bias": _rate(routed["err"], routed["actual"]),
+        "segments": segments,
+    }
+
+
+def pooled_series_errors(results, name) -> np.ndarray:
+    """Each series' absolute error summed over all windows, on the common cells."""
+    errors = [np.asarray(r["parts"][name]["series_abs_error"], dtype=float) for r in results]
+    if len({e.shape for e in errors}) != 1:
+        raise ValueError("The series count differs between windows")
+    return np.sum(errors, axis=0)
+
+
+def evaluate_candidate(results, name, reference=REFERENCE) -> dict:
+    """Bootstrap plus the six frozen gates for one candidate against the reference."""
+    if len(results) != N_WINDOWS:
+        raise ValueError(f"Expected {N_WINDOWS} windows, got {len(results)}")
+    estimate, low, high = paired_bootstrap_ci(
+        pooled_series_errors(results, name), pooled_series_errors(results, reference)
+    )
+    candidate, base = gate_inputs(results, name), gate_inputs(results, reference)
+    verdict = check_gates(candidate, base, low)
+    return verdict | {
+        "estimate": estimate,
+        "ci_low": low,
+        "ci_high": high,
+        "candidate": candidate,
+        "reference": base,
     }
