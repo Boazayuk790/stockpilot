@@ -26,19 +26,30 @@ class WindowResult:
 
 
 def rolling_splits(
-    sales: pd.DataFrame, n_windows: int = N_WINDOWS, horizon: int = M5_HORIZON
+    sales: pd.DataFrame,
+    n_windows: int = N_WINDOWS,
+    horizon: int = M5_HORIZON,
+    end_offset: int = 0,
 ) -> list[Split]:
-    """Consecutive non-overlapping windows ending at the last day, oldest first."""
+    """Consecutive non-overlapping windows, oldest first.
+
+    The last window ends `end_offset` days before the last day (0 = the last day).
+    """
     days = day_columns(sales)
     if days != [f"d_{n}" for n in range(1, len(days) + 1)]:
         raise ValueError("Sales day columns must be contiguous from d_1")
     if len(days) >= HOLDOUT_FIRST_DAY:
         raise ValueError(f"Data reaches the final holdout, which starts at d_{HOLDOUT_FIRST_DAY}")
-    if n_windows < 1 or horizon < 1 or n_windows * horizon >= len(days):
+    if (
+        end_offset < 0
+        or n_windows < 1
+        or horizon < 1
+        or n_windows * horizon + end_offset >= len(days)
+    ):
         raise ValueError(f"Cannot fit each window and some training into {len(days)} days")
     splits = []
     for back in range(n_windows - 1, -1, -1):
-        end = len(days) - back * horizon
+        end = len(days) - end_offset - back * horizon
         splits.append(Split(days[: end - horizon], days[end - horizon : end]))
     return splits
 
