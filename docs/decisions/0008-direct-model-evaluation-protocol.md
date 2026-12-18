@@ -239,3 +239,24 @@ seeing it. If any criterion fails, it stays unused and the result is reported as
   - Rejected alternative: using ma28's error scale for the direct model. It would credit the
     model with a safety-stock rule it did not earn from its own errors.
 - No model has been trained or scored when this amendment is committed.
+
+- Feature readings fixed before the first model run (2026-12-18). They fill gaps in the
+  feature list above and change no threshold. They are implemented and tested in
+  `direct_rows.py`.
+  - Same-weekday means: the mean of the last 4 and last 8 on-sale days that share the
+    target day's weekday, counting back from the origin and including it. Off-sale days are
+    skipped. A series with none gets NaN.
+  - Last on-sale value: the sales on the most recent on-sale day up to the origin. NaN if
+    the series has none.
+  - Days since last sale: origin day minus the most recent day with sales above 0. 0 means
+    it sold on the origin day. NaN if it never sold.
+  - Past-only price: the price of the last week that had finished by the origin, and its
+    change against the price 4 weeks earlier. `direct_planned` adds the target week's price
+    and its change against the week 28 days before the target day.
+  - Training origins: the last training day L minus 28, then every 7 days back to L-364 (49
+    origins), so every target day is a training day. Cells where the target is off sale are
+    not rows. Features are NaN, never zero, when evidence is missing.
+  - The origin-28 model for the error scale uses the same rules with every date shifted back
+    28 days, and its context holds training days up to L-28 only.
+  - Sampling: largest-remainder allocation across segments in proportion to their size
+    among eligible series, then a seeded draw inside each segment (seed 42).
