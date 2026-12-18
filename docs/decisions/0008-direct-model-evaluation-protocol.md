@@ -204,3 +204,38 @@ seeing it. If any criterion fails, it stays unused and the result is reported as
   no_history / none (no scored cells).
 - Three of the four binding segments are intermittent demand. This set does not change
   after any run.
+
+- Readings fixed before the first model run (2026-12-18, approved by the project owner).
+  They fill gaps in this record and change no threshold. They are implemented and tested in
+  `inventory_sim.py` and `direct_criteria.py` (commits 58b2bef and 3e47ba9).
+  - Inventory: orders are simulated on window days 1, 8 and 15 only, because the order on
+    day 22 would arrive on day 29, after the window. Unmet demand is lost, with no
+    backorders. Series with no scored cell are left out for every forecaster. An undefined
+    error scale means no safety stock. Average stock is end-of-day stock summed over series
+    and divided by 28. If no k on the grid reaches the 95% fill rate, that window is not a
+    win.
+  - Criterion 1: MAE gain is 1 - mean(candidate MAE) / mean(reference MAE), equal weight per
+    window, against both ma28 and ma28_adjusted. The 9-of-13 win count applies to ma28 only.
+  - Criterion 3: pooled over the 13 windows, as total absolute error over total scored cells
+    per binding segment.
+  - Criteria 4 and 5: judged against ma28 only, on the absolute value of bias. Criterion 5
+    averages each weekday's absolute bias across the 13 windows.
+  - Criterion 6: judged against both ma28 and ma28_adjusted. A window is a win only if both
+    stock figures exist and the saving is at least 2%.
+  - Reorder-quality share (orders differing from ma28's by more than 20%) is reported at
+    k = 1.0. It is information only and cannot pass or fail the experiment.
+  - direct_planned is scored on forecast metrics only. It gets no inventory simulation, to
+    avoid two more model fits per window.
+- Error scale for the direct model (option A). Safety stock uses each forecaster's own RMSE
+  on the 28 days before the origin. For the direct model that needs a second model per
+  window, trained as if the origin were 28 days earlier and forecasting those 28 days. It
+  uses the same recipe, parameters and seed 42, with every date shifted back 28 days, so it
+  reads nothing from the last 28 training days. Its forecasts are used only for the error
+  scale. They are never scored in a criterion.
+  - Cost: two fits per window, 26 in total. The one-window measurement covers both fits.
+    The limits of 15 minutes and 5 GB apply to each fit. If either fit exceeds them, the
+    sample size is reduced once, for both fits and every window, and recorded as an
+    amendment before any scoring.
+  - Rejected alternative: using ma28's error scale for the direct model. It would credit the
+    model with a safety-stock rule it did not earn from its own errors.
+- No model has been trained or scored when this amendment is committed.
