@@ -191,3 +191,16 @@ seeing it. If any criterion fails, it stays unused and the result is reported as
   scored in decision 0007.
 - Segment profiles are computed per window from training days, and the binding set is fixed
   by a profile-only step before scoring.
+
+- Binding set fixed on 2026-12-18 by the profile-only step (commit 8879a75, report
+  `experiments/profile_d1074_d1437.md`, dataset fingerprint
+  5be674c1e3cafd663f5bdbb12646a6f27ab307bc96799cc8b445b1648bb94342). It read training-day
+  sales and the price mask only, no forecasts and no model.
+- Binding segments, with their smallest window (scored cells / scored series):
+  intermittent / high 151,900 / 5,425; intermittent / low 232,400 / 8,300;
+  intermittent / medium 243,124 / 8,683; regular / high 86,072 / 3,074.
+- Not binding, reported in full, cannot fail the experiment: no_sales / low (8,596 cells in
+  window 7, below 10,000), regular / medium (28 cells in window 4, none elsewhere) and
+  no_history / none (no scored cells).
+- Three of the four binding segments are intermittent demand. This set does not change
+  after any run.
