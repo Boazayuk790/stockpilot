@@ -260,3 +260,20 @@ seeing it. If any criterion fails, it stays unused and the result is reported as
     28 days, and its context holds training days up to L-28 only.
   - Sampling: largest-remainder allocation across segments in proportion to their size
     among eligible series, then a seeded draw inside each segment (seed 42).
+
+- Runner readings fixed before the first model run (2026-12-18). They fill gaps in this
+  record and change no threshold. They are implemented in `direct_run.py`.
+  - Error scale of `ma28_adjusted`: its backcast is the full `ma28_adjusted` forecaster run
+    as of origin-28, with segment labels recomputed from training days up to origin-28, so
+    it reads nothing from the last 28 training days.
+  - Error scale of `ma28`: plain MA28 as of origin-28.
+  - The hybrid is not run. It cannot pass or fail and would need an extra fit of the old
+    model per window. The report says so.
+  - `direct_planned` gets one fit per window (main only) and forecast metrics only.
+  - Weekday bias is computed per weekday from the scored cells of that weekday in each
+    window, as sum of (forecast - actual) over sum of actual.
+  - Segment tables use the segment labels computed from the last 365 training days of each
+    window. A segment absent from a window counts as 0 cells there.
+  - Sample-size check: `--measure-one-window` trains window 1 for `direct_past` (main and
+    origin-28 fits) and reports seconds and peak memory against 15 minutes and 5 GB. It
+    writes no report and no forecast file. It is run in a fresh process.
