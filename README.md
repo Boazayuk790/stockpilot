@@ -7,7 +7,21 @@ AI-powered inventory management and demand intelligence platform. Work in progre
 - Phase 1: multi-tenant auth. Argon2 passwords, short-lived JWT, rotating refresh tokens with
   replay detection, PostgreSQL row-level security with a dedicated non-bypass app role,
   append-only audit log, RBAC, rate limiting, React login shell.
-
+- Inventory core (migrations 0002 to 0004): catalog, locations and an append-only stock
+  ledger that can never go negative. Sales orders with confirm and cancel; a cancel posts
+  compensating ledger entries.
+- Phase 3.3: purchase orders (drafts, place and cancel, receiving with idempotent
+  submission and traceable stock).
+- Phase 3.4: low-stock alerts per tenant (open, refresh, resolve, staff acknowledge) and a
+  Celery beat schedule that scans every 15 minutes.
+- Frontend: login shell, alerts tab, purchase orders tab and a receive-goods dialog, with
+  Vitest tests.
+- Phase 4, forecasting research (`ml/`, `experiments/`): backtests on the M5 dataset. The
+  hybrid and direct learned models did not beat the moving-average baseline under
+  pre-written protocols (decisions 0007 and 0009).
+- Forecasting in the backend (`backend/app/forecasting/`): MA28 (decision 0010) and a daily
+  demand series built from the stock ledger. Nothing uses it yet: alerts still use a fixed
+  reorder point.
 ## Run locally (PowerShell)
 
     Copy-Item .env.example .env        # then set real values
