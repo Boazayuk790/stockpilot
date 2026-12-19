@@ -12,6 +12,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.forecasting.schemas import ForecastItem, ForecastPage
+
 WINDOW = 28
 
 
@@ -139,3 +141,41 @@ def daily_demand(
     for row in rows:
         result.setdefault(row.product_id, []).append(float(row.demand) if row.counted else None)
     return result
+
+
+def forecast_page(
+    session: Session, tenant_id: uuid.UUID, today: date, *, limit: int, offset: int
+) -> ForecastPage:
+    """One page of active products (ordered by SKU, then id) with their MA28 forecast.
+
+    The forecast is the mean daily demand over the counted days of the last 28 complete UTC
+    days before `today`. It is None when no day counts. `counted_days` is how many did.
+    Runs under the caller's tenant context (RLS applies). Never commits.
+    """
+    params = {"t": tenant_id}
+    total = session.execute(
+        text("SELECT count(*) FROM products WHERE tenant_id = :t AND is_active"), params
+    ).scalar_one()
+    products = session.execute(
+        text(
+            "SELECT id, sku, name FROM products WHERE tenant_id = :t AND is_active "
+            "ORDER BY sku, id LIMIT :limit OFFSET :offset"
+        ),
+        {**params, "limit": limit, "offset": offset},
+    ).all()
+    demand = daily_demand(session, tenant_id, today)
+    items = []
+    for product in products:
+        series = demand.get(product.id, [None] * WINDOW)
+        items.append(
+            ForecastItem(
+                product_id=product.id,
+                sku=product.sku,
+                name=product.name,
+                daily_forecast=ma28(series),
+                counted_days=sum(1 for value in series if value is not None),
+            )
+        )
+    return ForecastPage(
+        as_of=today, window_days=WINDOW, items=items, total=int(total), limit=limit, offset=offset
+    )
