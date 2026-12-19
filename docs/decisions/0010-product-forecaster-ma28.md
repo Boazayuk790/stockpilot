@@ -56,3 +56,17 @@ in plain Python. The backend does not import the `ml` research package.
     cheap candidate, but it needs its own pre-written protocol on StockPilot data, once there
     is enough history. This decision does not adopt it.
 - The holdout (d_1914 to d_1941) stays reserved for one final check of one frozen candidate.
+
+## Amendment: the forecast endpoint (2026-12-19)
+`GET /forecast` exposes the forecast. It changes nothing above.
+- Any signed-in member of the tenant can read it, like `/stock/levels`. It writes nothing.
+- It returns a page of active products, ordered by SKU and then id, with `limit` (1 to 100)
+  and `offset`. Each item has `product_id`, `sku`, `name`, `daily_forecast` and `counted_days`.
+  The page carries `as_of` (the UTC date the window ends before) and `window_days` (28).
+- `daily_forecast` is null when no day counts, never 0. `counted_days` is the number of days
+  that counted, so a forecast built on 3 days is not read like one built on 28.
+- The date comes from the server's UTC clock through a dependency, so tests can fix it.
+- Known limit: the demand query covers every active product of the tenant, and the page is
+  cut afterwards. That is fine for a small catalog. A catalog of tens of thousands of products
+  needs the product filter pushed into the query, to be done once it is measured.
+- Nothing else uses the forecast yet. Alerts still use the fixed reorder point.
