@@ -11,6 +11,7 @@ Name200 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 Sku = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 Unit = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
 ReorderPoint = Annotated[int, Field(ge=0, le=1_000_000)]
+LeadTimeDays = Annotated[int, Field(ge=0, le=365)]
 
 
 class _Strict(BaseModel):
@@ -42,12 +43,14 @@ class CategoryOut(BaseModel):
 class SupplierIn(_Strict):
     name: Name200
     contact_email: Email | None = None
+    lead_time_days: LeadTimeDays | None = None
 
 
 class SupplierUpdate(_Patch):
     not_null = frozenset({"name", "is_active"})
     name: Name200 | None = None
     contact_email: Email | None = None
+    lead_time_days: LeadTimeDays | None = None
     is_active: bool | None = None
 
 
@@ -55,6 +58,7 @@ class SupplierOut(BaseModel):
     id: uuid.UUID
     name: str
     contact_email: str | None
+    lead_time_days: int | None
     is_active: bool
 
 

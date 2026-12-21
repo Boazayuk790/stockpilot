@@ -118,7 +118,7 @@ def rename_category(category_id: uuid.UUID, body: CategoryIn, scope: Writer) -> 
 def list_suppliers(scope: Reader) -> list[SupplierOut]:
     rows = scope.session.execute(
         text(
-            "SELECT id, name, contact_email, is_active FROM suppliers "
+            "SELECT id, name, contact_email, is_active, lead_time_days FROM suppliers "
             "WHERE tenant_id = :t ORDER BY name"
         ),
         {"t": scope.tenant_id},
@@ -131,10 +131,16 @@ def create_supplier(body: SupplierIn, scope: Writer) -> SupplierOut:
     try:
         row = scope.session.execute(
             text(
-                "INSERT INTO suppliers (tenant_id, name, contact_email) VALUES (:t, :name, :email) "
-                "RETURNING id, name, contact_email, is_active"
+                "INSERT INTO suppliers (tenant_id, name, contact_email, lead_time_days) "
+                "VALUES (:t, :name, :email, :lead) "
+                "RETURNING id, name, contact_email, is_active, lead_time_days"
             ),
-            {"t": scope.tenant_id, "name": body.name, "email": body.contact_email},
+            {
+                "t": scope.tenant_id,
+                "name": body.name,
+                "email": body.contact_email,
+                "lead": body.lead_time_days,
+            },
         ).one()
     except IntegrityError as exc:
         _translate(exc, _SUPPLIER_ERRORS)
@@ -151,15 +157,18 @@ def update_supplier(supplier_id: uuid.UUID, body: SupplierUpdate, scope: Writer)
                 UPDATE suppliers SET
                   name = COALESCE(:name, name),
                   contact_email = CASE WHEN :set_email THEN :email ELSE contact_email END,
+                  lead_time_days = CASE WHEN :set_lead THEN :lead ELSE lead_time_days END,
                   is_active = COALESCE(:is_active, is_active)
                 WHERE id = :id AND tenant_id = :t
-                RETURNING id, name, contact_email, is_active
+                RETURNING id, name, contact_email, is_active, lead_time_days
                 """
             ),
             {
                 "name": body.name,
                 "set_email": "contact_email" in body.model_fields_set,
                 "email": body.contact_email,
+                "set_lead": "lead_time_days" in body.model_fields_set,
+                "lead": body.lead_time_days,
                 "is_active": body.is_active,
                 "id": supplier_id,
                 "t": scope.tenant_id,
