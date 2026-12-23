@@ -5,14 +5,16 @@ import Inventory from "./Inventory";
 import Locations from "./Locations";
 import Products from "./Products";
 import PurchaseOrders from "./PurchaseOrders";
+import Reorder from "./Reorder";
 import { atLeast } from "./roles";
 import { navigate, useRoute } from "./route";
 import Team from "./Team";
 
-type Tab = "inventory" | "alerts" | "purchasing" | "products" | "locations" | "team";
+type Tab = "inventory" | "alerts" | "reorder" | "purchasing" | "products" | "locations" | "team";
 const LABELS: Record<Tab, string> = {
   inventory: "Inventory",
   alerts: "Alerts",
+  reorder: "Reorder",
   purchasing: "Purchase orders",
   products: "Products",
   locations: "Locations",
@@ -23,8 +25,8 @@ export default function Dashboard({ me }: { me: Me }) {
   const { signOut } = useAuth();
   const [first] = useRoute();
   const tabs: Tab[] = atLeast(me.role, "manager")
-    ? ["inventory", "alerts", "purchasing", "products", "locations", "team"]
-    : ["inventory", "alerts", "purchasing", "products", "locations"];
+    ? ["inventory", "alerts", "reorder", "purchasing", "products", "locations", "team"]
+    : ["inventory", "alerts", "reorder", "purchasing", "products", "locations"];
   const tab: Tab = tabs.find((t) => t === first) ?? "inventory";
 
   return (
@@ -54,6 +56,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </nav>
       {tab === "inventory" && <Inventory me={me} />}
       {tab === "alerts" && <Alerts me={me} />}
+      {tab === "reorder" && <Reorder />}
       {tab === "purchasing" && <PurchaseOrders me={me} />}
       {tab === "products" && <Products me={me} />}
       {tab === "locations" && <Locations me={me} />}
