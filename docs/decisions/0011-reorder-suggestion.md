@@ -72,3 +72,17 @@ change goes in an amendment.
   pre-written protocol, for example a simulation of stockouts and excess stock against the
   current reorder points on real StockPilot history. This record claims only that the
   arithmetic is correct and testable.
+
+## Amendment: the endpoint as built
+
+`GET /reorder-suggestions` takes `limit` (1 to 100, default 50) and `offset`. It returns
+`as_of`, `window_days`, `review_days`, `items`, `total`, `limit` and `offset`. Each item has
+`product_id`, `sku`, `name`, `on_hand`, `incoming`, `daily_forecast`, `counted_days`,
+`lead_time_days`, `days_of_cover`, `status`, `reason` and `suggested_quantity`.
+
+- `days_of_cover` is reported whenever the forecast is positive, also when there is no
+  suggestion. `lead_time_days` is null when there is no active supplier.
+- Differences are rounded to 9 decimals before they are compared or rounded up, so float
+  noise cannot flip the boundary or add a unit.
+- Stock and incoming sums are limited to the products on the page. Daily demand is still
+  computed for every active product on each call, as in `/forecast`.
