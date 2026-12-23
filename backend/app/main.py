@@ -14,6 +14,7 @@ from app.api import (
     forecast,
     health,
     purchase_orders,
+    reorder,
     sales_orders,
     stock,
     tenants,
@@ -67,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(purchase_orders.router)
     app.include_router(alerts.router)
     app.include_router(forecast.router)
+    app.include_router(reorder.router)
     return app
 
 
