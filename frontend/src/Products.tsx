@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 
 import { api, type Me } from "./api";
 import { useApi } from "./hooks";
-import { detailMessage, type Page, type Product } from "./inventory-api";
+import { detailMessage, type Page, type Product, type Supplier } from "./inventory-api";
 import Pager, { PAGE_SIZE } from "./Pager";
 import { atLeast } from "./roles";
 
@@ -23,6 +23,7 @@ export default function Products({ me }: { me: Me }) {
     `/products?limit=${PAGE_SIZE}&offset=${offset}&include_inactive=${inactive}` +
     (applied ? `&q=${encodeURIComponent(applied)}` : "");
   const { data, failed } = useApi<Page<Product>>(path, reloadKey);
+  const suppliers = useApi<Supplier[]>("/suppliers");
 
   async function run(action: () => Promise<unknown>) {
     setError(null);
@@ -123,9 +124,9 @@ export default function Products({ me }: { me: Me }) {
           Show inactive
         </label>
       </form>
-      {(error || failed) && (
+      {(error || failed || suppliers.failed) && (
         <p role="alert" className="text-sm text-red-700">
-          {error ?? "Could not load products."}
+          {error ?? (failed ? "Could not load products." : "Could not load suppliers.")}
         </p>
       )}
       <table className="w-full text-left">
@@ -134,6 +135,7 @@ export default function Products({ me }: { me: Me }) {
             <th className="py-2">SKU</th>
             <th>Name</th>
             <th>Unit</th>
+            <th>Supplier</th>
             <th>Reorder at</th>
             {canWrite && <th />}
           </tr>
@@ -144,6 +146,33 @@ export default function Products({ me }: { me: Me }) {
               <td className="py-2">{p.sku}</td>
               <td>{p.name}</td>
               <td>{p.unit}</td>
+              <td>
+                {canWrite ? (
+                  <select
+                    className="rounded border border-slate-300 px-2 py-1"
+                    aria-label={`Supplier for ${p.sku}`}
+                    disabled={!suppliers.data}
+                    value={p.supplier_id ?? ""}
+                    onChange={(e) => {
+                      const supplier_id = e.target.value || null;
+                      void run(() =>
+                        api(`/products/${p.id}`, { method: "PATCH", body: { supplier_id } }),
+                      );
+                    }}
+                  >
+                    <option value="">No supplier</option>
+                    {suppliers.data
+                      ?.filter((s) => s.is_active || s.id === p.supplier_id)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.is_active ? s.name : `${s.name} (inactive)`}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  (suppliers.data?.find((s) => s.id === p.supplier_id)?.name ?? "No supplier")
+                )}
+              </td>
               <td>
                 {canWrite ? (
                   <input

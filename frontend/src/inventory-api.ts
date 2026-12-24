@@ -68,3 +68,11 @@ export function detailMessage(err: unknown): string {
   }
   return "Something went wrong. Please try again.";
 }
+
+export interface Supplier {
+  id: string;
+  name: string;
+  contact_email: string | null;
+  lead_time_days: number | null;
+  is_active: boolean;
+}
