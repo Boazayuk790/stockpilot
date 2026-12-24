@@ -14,16 +14,16 @@ AI-powered inventory management and demand intelligence platform. Work in progre
   submission and traceable stock).
 - Phase 3.4: low-stock alerts per tenant (open, refresh, resolve, staff acknowledge) and a
   Celery beat schedule that scans every 15 minutes.
-- Frontend: login shell, alerts tab, purchase orders tab and a receive-goods dialog, with
-  Vitest tests.
+- Frontend: login shell, alerts tab, purchase orders tab, a receive-goods dialog, a Reorder tab, a Suppliers tab and a supplier
+  picker on products, with Vitest tests.
 - Phase 4, forecasting research (`ml/`, `experiments/`): backtests on the M5 dataset. The
   hybrid and direct learned models did not beat the moving-average baseline under
   pre-written protocols (decisions 0007 and 0009).
 - Forecasting in the backend (`backend/app/forecasting/`): MA28 (decision 0010) and a daily
   demand series built from the stock ledger. `GET /forecast` returns it per product.
 - Reorder suggestions (decision 0011): suppliers have an optional lead time, and the read-only
-  `GET /reorder-suggestions` combines forecast, stock, open purchase orders and lead time. Not
-  yet shown in the frontend and not yet evaluated. Alerts still use a fixed reorder point.
+  `GET /reorder-suggestions` combines forecast, stock, open purchase orders and lead time. Shown
+  in the Reorder tab. Not yet evaluated against real outcomes. Alerts still use a fixed reorder point.
 ## Run locally (PowerShell)
 
     Copy-Item .env.example .env        # then set real values
