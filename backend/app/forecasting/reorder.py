@@ -2,7 +2,7 @@
 
 The caller supplies the forecast, the stock, the stock on order and the supplier's lead time.
 Float noise (0.57 * 100 is 56.99999999999999) must not flip a boundary or add a unit, so the
-differences are rounded to 9 decimals before they are compared or rounded up.
+target is rounded to 9 decimals before it is rounded up.
 """
 
 import math
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 REVIEW_DAYS = 7
+BUFFER_DAYS = 3
 _DECIMALS = 9
 
 Status = Literal["reorder", "ok", "no_suggestion"]
@@ -22,6 +23,7 @@ class Suggestion:
     reason: Reason | None
     days_of_cover: float | None
     quantity: int | None
+    target_stock: int | None = None
 
 
 def _require_valid(name: str, value: float | None) -> None:
@@ -37,15 +39,17 @@ def suggest(
     on_hand: int,
     incoming: int,
     review_days: int = REVIEW_DAYS,
+    buffer_days: int = BUFFER_DAYS,
 ) -> Suggestion:
-    """Cover is (on_hand + incoming) / forecast. Reorder when cover <= lead time, and suggest
-    ceil(forecast * (lead time + review days) - position), at least 1.
+    """Top up to ceil(forecast * (lead time + review days + buffer days)). Reorder when
+    on_hand + incoming is below that target, and suggest the difference.
 
     A missing input gives no suggestion and says which one, in this order: no_supplier,
     no_lead_time, no_forecast, no_demand. Cover is reported whenever the forecast is positive.
     """
     if review_days < 1:
         raise ValueError("review_days must be at least 1")
+    _require_valid("buffer_days", buffer_days)
     _require_valid("on_hand", on_hand)
     _require_valid("incoming", incoming)
     _require_valid("daily_forecast", daily_forecast)
@@ -66,7 +70,8 @@ def suggest(
     if daily_forecast == 0:
         return none("no_demand")
 
-    if round(daily_forecast * lead_time_days - position, _DECIMALS) < 0:
-        return Suggestion("ok", None, cover, None)
-    needed = round(daily_forecast * (lead_time_days + review_days) - position, _DECIMALS)
-    return Suggestion("reorder", None, cover, max(1, math.ceil(needed)))
+    days = lead_time_days + review_days + buffer_days
+    target = math.ceil(round(daily_forecast * days, _DECIMALS))
+    if position < target:
+        return Suggestion("reorder", None, cover, target - position, target)
+    return Suggestion("ok", None, cover, None, target)

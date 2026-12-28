@@ -86,3 +86,31 @@ change goes in an amendment.
   noise cannot flip the boundary or add a unit.
 - Stock and incoming sums are limited to the products on the page. Daily demand is still
   computed for every active product on each call, as in `/forecast`.
+
+## Amendment 2: top up to a target, for weekly checks
+
+The original rule orders only when cover has fallen to the lead time. With a weekly check, stock
+can be just above that point at one check and far below it at the next, so the order comes too
+late. This replaces the trigger and the suggested quantity. MA28, stock, incoming and the
+reasons for no suggestion are unchanged.
+
+- `R = 7` review days (the gap between checks) and `B = 3` buffer days. Both are constants.
+- Target `T = ceil(F * (L + R + B))`, rounding `F * (L + R + B)` to 9 decimals first.
+- Position `P = S + I`. When `P < T` the status is `reorder` and the quantity is `T - P`.
+  Otherwise the status is `ok`.
+- The response adds `buffer_days` and, per item, `target_stock` (null when there is no
+  suggestion). `days_of_cover` is still reported.
+
+Worked cases with `L = 7` unless stated (these replace the earlier ones as tests):
+
+- F = 1: T = 17. P = 8 orders 9. P = 16 orders 1. P = 17 is ok.
+- F = 2: T = 34. P = 10 orders 24. P = 20 orders 14. P = 34 is ok.
+- F = 1.5, L = 3, P = 0: T = ceil(19.5) = 20, orders 20.
+- F = 5/11: T = ceil(7.73) = 8. P = 0 orders 8. P = 63 is ok.
+
+Consequences:
+
+- The buffer is a judgement, not a calculated safety stock. It is not evaluated and may be too
+  high or too low.
+- More products are flagged, earlier, and more stock is held than before.
+- The rule assumes a check every 7 days. A longer gap can still run out.

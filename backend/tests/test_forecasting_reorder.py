@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from app.forecasting.reorder import REVIEW_DAYS, Suggestion, suggest
+from app.forecasting.reorder import BUFFER_DAYS, REVIEW_DAYS, Suggestion, suggest
 
 
 def run(*, forecast, on_hand, incoming=0, lead=7, supplier=True, **extra):
@@ -16,63 +16,48 @@ def run(*, forecast, on_hand, incoming=0, lead=7, supplier=True, **extra):
     )
 
 
-def test_the_review_period_is_seven_days():
-    assert REVIEW_DAYS == 7
+def result(r):
+    return (r.status, r.target_stock, r.quantity)
 
 
-# --- the six worked cases of decision 0011
+def test_the_review_and_buffer_days():
+    assert (REVIEW_DAYS, BUFFER_DAYS) == (7, 3)
 
 
-def test_case_1_cover_below_the_lead_time_reorders_lead_time_plus_review():
-    r = run(forecast=2.0, on_hand=10)  # P=10, C=5, order ceil(2*14 - 10)
-    assert (r.status, r.reason, r.quantity) == ("reorder", None, 18)
-    assert r.days_of_cover == pytest.approx(5.0)
+# --- the worked cases of amendment 2 to decision 0011
 
 
-def test_case_2_incoming_stock_lifts_the_cover_above_the_lead_time():
-    r = run(forecast=2.0, on_hand=10, incoming=10)  # P=20, C=10
-    assert (r.status, r.reason, r.quantity) == ("ok", None, None)
-    assert r.days_of_cover == pytest.approx(10.0)
+@pytest.mark.parametrize(
+    ("forecast", "lead", "position", "expected"),
+    [
+        (1.0, 7, 8, ("reorder", 17, 9)),
+        (1.0, 7, 16, ("reorder", 17, 1)),
+        (1.0, 7, 17, ("ok", 17, None)),
+        (2.0, 7, 10, ("reorder", 34, 24)),
+        (2.0, 7, 20, ("reorder", 34, 14)),
+        (2.0, 7, 34, ("ok", 34, None)),
+        (1.5, 3, 0, ("reorder", 20, 20)),
+        (5 / 11, 7, 0, ("reorder", 8, 8)),
+        (5 / 11, 7, 63, ("ok", 8, None)),
+        (2.0, 0, 19, ("reorder", 20, 1)),
+    ],
+)
+def test_stock_is_topped_up_to_the_target(forecast, lead, position, expected):
+    assert result(run(forecast=forecast, lead=lead, on_hand=position)) == expected
 
 
-def test_case_3_cover_exactly_equal_to_the_lead_time_reorders():
-    r = run(forecast=2.0, on_hand=10, incoming=4)  # P=14, C=7=L, order 28 - 14
-    assert (r.status, r.quantity) == ("reorder", 14)
-    assert r.days_of_cover == pytest.approx(7.0)
+def test_incoming_stock_counts_toward_the_target():
+    r = run(forecast=1.0, on_hand=8, incoming=9)
+    assert result(r) == ("ok", 17, None)
+    assert r.days_of_cover == pytest.approx(17.0)
 
 
-def test_case_4_no_stock_at_all():
-    r = run(forecast=1.5, on_hand=0, lead=3)  # C=0, order ceil(1.5 * 10)
-    assert (r.status, r.quantity) == ("reorder", 15)
-    assert r.days_of_cover == 0.0
-
-
-def test_case_5_the_quantity_rounds_up():
-    r = run(forecast=5 / 11, on_hand=0)  # 5/11 * 14 = 6.36
-    assert (r.status, r.quantity) == ("reorder", 7)
-
-
-def test_case_6_plenty_of_stock_is_ok():
-    r = run(forecast=5 / 11, on_hand=63)  # C = 138.6
-    assert (r.status, r.quantity) == ("ok", None)
-    assert r.days_of_cover == pytest.approx(138.6)
-
-
-# --- floating point must not decide a boundary or a rounding
-
-
-def test_a_zero_lead_time_reorders_only_when_nothing_is_left():
-    empty = run(forecast=2.0, on_hand=0, lead=0)
-    assert (empty.status, empty.quantity) == ("reorder", 14)  # 2 * (0 + 7)
-    assert run(forecast=2.0, on_hand=1, lead=0).status == "ok"
-
-
-def test_the_review_period_can_be_changed_and_must_be_at_least_one_day():
-    r = run(forecast=2.0, on_hand=10, review_days=3)  # ceil(2 * 10 - 10)
-    assert (r.status, r.quantity) == ("reorder", 10)
-    for bad in (0, -1):
+def test_the_periods_can_be_changed_and_are_validated():
+    assert run(forecast=2.0, on_hand=10, review_days=3).quantity == 16  # 2 * 13 - 10
+    assert run(forecast=2.0, on_hand=10, buffer_days=0).quantity == 18  # 2 * 14 - 10
+    for bad in ({"review_days": 0}, {"buffer_days": -1}):
         with pytest.raises(ValueError):
-            run(forecast=2.0, on_hand=10, review_days=bad)
+            run(forecast=2.0, on_hand=10, **bad)
 
 
 # --- missing inputs: the reason, in the order of decision 0011
@@ -107,6 +92,7 @@ def test_a_zero_forecast_is_no_demand_not_a_division():
 
 def test_cover_is_still_reported_when_only_the_lead_time_is_missing():
     r = run(forecast=2.0, on_hand=10, lead=None)
+    assert r.target_stock is None
     assert (r.status, r.reason, r.quantity) == ("no_suggestion", "no_lead_time", None)
     assert r.days_of_cover == pytest.approx(5.0)
 
@@ -137,19 +123,7 @@ def test_the_result_is_an_immutable_suggestion():
         r.status = "ok"
 
 
-def test_float_noise_cannot_flip_the_boundary():
-    # 0.57 * 100 is 56.99999999999999 in floats, but 57 units at 0.57 a day is exactly 100 days.
-    r = run(forecast=0.57, on_hand=57, lead=100)
-    assert (r.status, r.quantity) == ("reorder", 4)  # ceil(0.57 * 107 - 57) = ceil(3.99)
-    assert run(forecast=0.57, on_hand=58, lead=100).status == "ok"
-
-
 def test_float_noise_cannot_add_a_unit():
-    # 1.1 * 100 is 110.00000000000001 in floats, but the quantity is exactly 110.
-    r = run(forecast=1.1, on_hand=0, lead=93)
-    assert (r.status, r.quantity) == ("reorder", 110)
-
-
-def test_a_tiny_forecast_still_suggests_at_least_one_unit():
-    r = run(forecast=1e-12, on_hand=0, lead=7)
-    assert (r.status, r.quantity) == ("reorder", 1)
+    # 1.1 * 100 is 110.00000000000001 in floats, but the target is exactly 110.
+    assert result(run(forecast=1.1, on_hand=0, lead=90)) == ("reorder", 110, 110)
+    assert result(run(forecast=1.1, on_hand=110, lead=90)) == ("ok", 110, None)

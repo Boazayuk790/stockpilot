@@ -19,11 +19,13 @@ interface Item {
   status: "reorder" | "ok" | "no_suggestion";
   reason: Reason | null;
   suggested_quantity: number | null;
+  target_stock: number | null;
 }
 
 interface ReorderPage extends Page<Item> {
   window_days: number;
   review_days: number;
+  buffer_days: number;
 }
 
 const REASONS: Record<Reason, string> = {
@@ -56,8 +58,9 @@ export default function Reorder() {
       {data && data.items.length > 0 && (
         <>
           <p className="text-sm text-slate-600">
-            An order covers the lead time plus {data.review_days} days. These suggestions have not
-            yet been tested against real outcomes.
+            Check once a week. An order tops stock up to cover the lead time, {data.review_days}{" "}
+            days until your next check and {data.buffer_days} buffer days. These suggestions have
+            not yet been tested against real outcomes.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -70,6 +73,7 @@ export default function Reorder() {
                   <th>Days counted</th>
                   <th>Lead time (days)</th>
                   <th>Days of cover</th>
+                  <th>Target</th>
                   <th>Suggestion</th>
                 </tr>
               </thead>
@@ -87,6 +91,7 @@ export default function Reorder() {
                     </td>
                     <td>{i.lead_time_days ?? "Not set"}</td>
                     <td>{i.days_of_cover === null ? "Unknown" : i.days_of_cover.toFixed(1)}</td>
+                    <td>{i.target_stock ?? "Unknown"}</td>
                     <td className={i.status === "reorder" ? "font-medium" : ""}>{suggestion(i)}</td>
                   </tr>
                 ))}

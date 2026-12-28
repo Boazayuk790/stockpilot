@@ -42,14 +42,16 @@ def test_a_reorder_reports_every_figure_behind_it(client, owner_db, shop):
     body = client.get(URL, headers=actor(owner_db, "staff", tenant)).json()
     assert (body["as_of"], body["window_days"], body["review_days"]) == ("2020-06-15", 28, 7)
     assert (body["total"], body["limit"], body["offset"]) == (1, 50, 0)
+    assert body["buffer_days"] == 3
     item = body["items"][0]
     assert item["product_id"] == str(ids["product"])
     assert (item["sku"], item["name"]) == ("SKU-1", "Widget")
     assert (item["on_hand"], item["incoming"], item["lead_time_days"]) == (16, 0, 30)
     assert (item["daily_forecast"], item["counted_days"]) == (pytest.approx(0.8), 5)
     assert item["days_of_cover"] == pytest.approx(20.0)
-    # ceil(0.8 * (30 + 7) - 16) = ceil(13.6)
-    assert (item["status"], item["reason"], item["suggested_quantity"]) == ("reorder", None, 14)
+    # target ceil(0.8 * (30 + 7 + 3)) = 32, less 16 on hand
+    assert (item["status"], item["reason"], item["suggested_quantity"]) == ("reorder", None, 16)
+    assert item["target_stock"] == 32
 
 
 def test_enough_stock_for_the_lead_time_is_ok(client, owner_db, shop):
@@ -58,6 +60,7 @@ def test_enough_stock_for_the_lead_time_is_ok(client, owner_db, shop):
     set_lead(owner_db, ids, 7)
     item = first(client, owner_db, tenant)
     assert (item["status"], item["reason"], item["suggested_quantity"]) == ("ok", None, None)
+    assert item["target_stock"] == 14  # ceil(0.8 * 17)
 
 
 def test_incoming_stock_counts(client, owner_db, shop):
@@ -76,6 +79,7 @@ def test_a_missing_lead_time_is_said_not_guessed(client, owner_db, shop):
     item = first(client, owner_db, tenant)
     assert (item["status"], item["reason"]) == ("no_suggestion", "no_lead_time")
     assert (item["lead_time_days"], item["suggested_quantity"]) == (None, None)
+    assert item["target_stock"] is None
 
 
 def test_no_forecast_is_null_never_zero(client, owner_db, shop):

@@ -5,7 +5,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from app.forecasting.reorder import REVIEW_DAYS, suggest
+from app.forecasting.reorder import BUFFER_DAYS, REVIEW_DAYS, suggest
 from app.forecasting.reorder_inputs import reorder_inputs
 from app.forecasting.schemas import ReorderItem, ReorderPage
 from app.forecasting.service import WINDOW, daily_demand, ma28
@@ -42,12 +42,14 @@ def reorder_page(
                 status=result.status,
                 reason=result.reason,
                 suggested_quantity=result.quantity,
+                target_stock=result.target_stock,
             )
         )
     return ReorderPage(
         as_of=today,
         window_days=WINDOW,
         review_days=REVIEW_DAYS,
+        buffer_days=BUFFER_DAYS,
         items=items,
         total=total,
         limit=limit,

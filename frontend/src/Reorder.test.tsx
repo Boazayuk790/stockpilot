@@ -22,11 +22,12 @@ const ITEM = {
   days_of_cover: 20,
   status: "reorder",
   reason: null,
-  suggested_quantity: 14,
+  suggested_quantity: 16,
+  target_stock: 32,
 };
 
 function page(items: object[], total = items.length) {
-  return { as_of: "2026-12-23", window_days: 28, review_days: 7, items, total, limit: 20, offset: 0 };
+  return { as_of: "2026-12-23", window_days: 28, review_days: 7, buffer_days: 3, items, total, limit: 20, offset: 0 };
 }
 
 async function cells() {
@@ -52,7 +53,8 @@ describe("Reorder", () => {
       "5 of 28",
       "30",
       "20.0",
-      "Order 14",
+      "32",
+      "Order 16",
     ]);
   });
 
@@ -65,13 +67,13 @@ describe("Reorder", () => {
     const item = { ...ITEM, status: "no_suggestion", reason, suggested_quantity: null };
     mocks.api.mockResolvedValue(page([item]));
     render(<Reorder />);
-    expect((await cells())[7]).toBe(words);
+    expect((await cells())[8]).toBe(words);
   });
 
   it("says when no order is needed", async () => {
     mocks.api.mockResolvedValue(page([{ ...ITEM, status: "ok", suggested_quantity: null }]));
     render(<Reorder />);
-    expect((await cells())[7]).toBe("No order needed");
+    expect((await cells())[8]).toBe("No order needed");
   });
 
   it("never shows a missing forecast as zero", async () => {
@@ -81,6 +83,7 @@ describe("Reorder", () => {
       counted_days: 0,
       lead_time_days: null,
       days_of_cover: null,
+      target_stock: null,
       status: "no_suggestion",
       reason: "no_forecast",
       suggested_quantity: null,
@@ -88,6 +91,15 @@ describe("Reorder", () => {
     mocks.api.mockResolvedValue(page([item]));
     render(<Reorder />);
     expect((await cells()).slice(3, 7)).toEqual(["No forecast", "0 of 28", "Not set", "Unknown"]);
+    expect((await cells())[7]).toBe("Unknown");
+  });
+
+  it("explains what the target covers", async () => {
+    mocks.api.mockResolvedValue(page([ITEM]));
+    render(<Reorder />);
+    expect(
+      await screen.findByText(/7 days until your next check and 3 buffer days/),
+    ).toBeInTheDocument();
   });
 
   it("reports a failed load", async () => {

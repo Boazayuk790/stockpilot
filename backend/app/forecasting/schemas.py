@@ -36,12 +36,14 @@ class ReorderItem(BaseModel):
     status: Status
     reason: Reason | None  # set only when status is no_suggestion
     suggested_quantity: int | None
+    target_stock: int | None
 
 
 class ReorderPage(BaseModel):
     as_of: date
     window_days: int
     review_days: int
+    buffer_days: int
     items: list[ReorderItem]
     total: int
     limit: int
