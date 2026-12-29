@@ -52,3 +52,18 @@ new record and different days.
 M5 is not this shop. Recorded sales understate demand where M5 itself ran out. Lead time is
 fixed, deliveries are complete, and there are no pack sizes, budgets, spoilage or costs.
 Totals in units are dominated by fast sellers. The pass marks are judgement, not business data.
+
+## Amendment 1: readings fixed before the first run
+These fill gaps and change no rule or pass mark. No simulation result has been seen.
+
+- History days d_682 to d_709 count when on sale.
+- A simulated day counts when it is on sale and there was stock before the delivery, a
+  delivery or a sale.
+- Rules A, B, C and E do not order when the forecast is 0 or missing, as in decision 0011.
+- Checks are on simulation days 1, 8, 15 and so on. An order placed on day t arrives on t + L.
+- For lead time L: A triggers at F * L and fills to F * (L + 7); B fills to F * (L + 10);
+  C warns at F * L; D triggers at ceil(F0 * L) and orders ceil(F0 * (L + 7)); E fills to
+  F * (L + 4); every rule starts with ceil(F0 * (L + 10)).
+- Product groups come from d_345 to d_709. Orders are those placed on measured days.
+- Earlier use of d_710 to d_1073: a repository search found no mention, and the earlier
+  scoring windows start at d_1074. These days were training history for earlier models.
