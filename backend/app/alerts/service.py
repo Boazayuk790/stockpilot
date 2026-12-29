@@ -26,7 +26,8 @@ def get_alert(session: Session, tenant_id: uuid.UUID, alert_id: uuid.UUID) -> Al
             """
             SELECT a.id, a.product_id, p.sku, p.name AS product_name, a.status, a.on_hand,
                    a.reorder_point, a.opened_at, a.acknowledged_at,
-                   a.acknowledged_by_user_id, a.resolved_at
+                   a.acknowledged_by_user_id, a.resolved_at,
+                   a.kind, a.incoming, a.daily_forecast, a.lead_time_days
             FROM alerts a
             JOIN products p ON p.id = a.product_id AND p.tenant_id = a.tenant_id
             WHERE a.id = :id AND a.tenant_id = :t
@@ -60,7 +61,8 @@ def list_alerts(
             """
             SELECT a.id, a.product_id, p.sku, p.name AS product_name, a.status, a.on_hand,
                    a.reorder_point, a.opened_at, a.acknowledged_at,
-                   a.acknowledged_by_user_id, a.resolved_at
+                   a.acknowledged_by_user_id, a.resolved_at,
+                   a.kind, a.incoming, a.daily_forecast, a.lead_time_days
             FROM alerts a
             JOIN products p ON p.id = a.product_id AND p.tenant_id = a.tenant_id
             WHERE a.tenant_id = :t
@@ -149,6 +151,7 @@ def evaluate_alerts(session: Session, tenant_id: uuid.UUID) -> ScanResult:
                 HAVING COALESCE(SUM(m.quantity), 0) <= p.reorder_point
             )            UPDATE alerts a SET status = 'resolved', resolved_at = now()
             WHERE a.tenant_id = :t AND a.status IN ('open', 'acknowledged')
+              AND a.kind = 'low_stock'
               AND NOT EXISTS (SELECT 1 FROM low l WHERE l.product_id = a.product_id)
             RETURNING a.id
             """
@@ -171,6 +174,7 @@ def evaluate_alerts(session: Session, tenant_id: uuid.UUID) -> ScanResult:
             FROM low l
             WHERE a.tenant_id = :t AND a.product_id = l.product_id
               AND a.status IN ('open', 'acknowledged') AND a.on_hand <> l.on_hand
+              AND a.kind = 'low_stock'
             RETURNING a.id
             """
         ),
