@@ -23,7 +23,9 @@ AI-powered inventory management and demand intelligence platform. Work in progre
   demand series built from the stock ledger. `GET /forecast` returns it per product.
 - Reorder suggestions (decision 0011): suppliers have an optional lead time, and the read-only
   `GET /reorder-suggestions` combines forecast, stock, open purchase orders and lead time. Shown
-  in the Reorder tab. Not yet evaluated against real outcomes. Alerts still use a fixed reorder point.
+  in the Reorder tab. Not yet evaluated against real outcomes. Low-stock alerts
+  still use a fixed reorder point. A second warning (decision 0012) flags products that may run
+  out before a new order could arrive. It needs the worker and scheduler running.
 ## Run locally (PowerShell)
 
     Copy-Item .env.example .env        # then set real values
