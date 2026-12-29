@@ -11,8 +11,17 @@ interface AlertRow {
   product_name: string;
   status: "open" | "acknowledged" | "resolved";
   on_hand: number;
-  reorder_point: number;
+  reorder_point: number | null;
+  kind: "low_stock" | "run_out_risk";
+  incoming: number | null;
+  daily_forecast: number | null;
+  lead_time_days: number | null;
   opened_at: string;
+}
+
+function why(a: AlertRow): string {
+  if (a.kind === "low_stock") return `At or below reorder point ${a.reorder_point}`;
+  return `${a.incoming} incoming, ${a.daily_forecast?.toFixed(2)} sold a day, ${a.lead_time_days}-day lead time`;
 }
 
 export default function Alerts({ me }: { me: Me }) {
@@ -43,15 +52,16 @@ export default function Alerts({ me }: { me: Me }) {
         </p>
       )}
       {loaded && rows.length === 0 && (
-        <p className="text-sm text-slate-600">No active low-stock alerts.</p>
+        <p className="text-sm text-slate-600">No active alerts.</p>
       )}
       {rows.length > 0 && (
         <table className="w-full text-left text-sm">
           <thead className="border-b text-slate-600">
             <tr>
               <th className="py-2">Product</th>
+              <th>Warning</th>
               <th>On hand (last scan)</th>
-              <th>Reorder point</th>
+              <th>Why</th>
               <th>Status</th>
               <th>Opened</th>
               {canAcknowledge && <th />}
@@ -63,8 +73,9 @@ export default function Alerts({ me }: { me: Me }) {
                 <td className="py-2">
                   {a.product_name} <span className="text-slate-500">({a.sku})</span>
                 </td>
+                <td>{a.kind === "low_stock" ? "Low stock" : "May run out"}</td>
                 <td>{a.on_hand}</td>
-                <td>{a.reorder_point}</td>
+                <td>{why(a)}</td>
                 <td>{a.status}</td>
                 <td>{new Date(a.opened_at).toLocaleString()}</td>
                 {canAcknowledge && (
