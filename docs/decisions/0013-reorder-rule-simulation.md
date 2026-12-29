@@ -67,3 +67,12 @@ These fill gaps and change no rule or pass mark. No simulation result has been s
 - Product groups come from d_345 to d_709. Orders are those placed on measured days.
 - Earlier use of d_710 to d_1073: a repository search found no mention, and the earlier
   scoring windows start at d_1074. These days were training history for earlier models.
+
+## Result (single run at commit 0144988, report experiments/reorder_sim_0013.md)
+Simulated, lead time 7. The weekly rule B FAILED: it lost 10.74% of demand (mark 5%) and held
+56% more stock than A (mark 35%). It passed the other two marks (A lost 33.36%, D 29.47%).
+The warning passed: 19% less lost demand than B for 2% more stock and 8% more orders, assuming
+it is acted on the same day.
+
+B stays in the app because it lost less than A and D; this is not a pass. The buffer is not
+tuned on these days. A new rule needs a new record and different days.
