@@ -29,7 +29,9 @@ def _up(values) -> np.ndarray:
     return np.ceil(np.round(values, 9)).astype(np.int64)
 
 
-def simulate(demand, on_sale, rule: str, lead: int = 7, warmup: int = WARMUP) -> Result:
+def simulate(
+    demand, on_sale, rule: str, lead: int = 7, warmup: int = WARMUP, see_demand: bool = False
+) -> Result:
     on_sale = np.asarray(on_sale, dtype=bool)
     demand = np.asarray(demand)
     if rule not in RULES or lead < 1:
@@ -88,10 +90,14 @@ def simulate(demand, on_sale, rule: str, lead: int = 7, warmup: int = WARMUP) ->
 
         sold = np.minimum(on_hand, demand[:, t])
         on_hand = on_hand - sold
-        sales[:, t] = sold
-        counted[:, t] = on_sale[:, t] & ((opening > 0) | (arrived > 0) | (sold > 0))
+        if see_demand:  # diagnosis only: a real shop cannot see lost sales
+            sales[:, t] = demand[:, t]
+            counted[:, t] = on_sale[:, t]
+        else:
+            sales[:, t] = sold
+            counted[:, t] = on_sale[:, t] & ((opening > 0) | (arrived > 0) | (sold > 0))
         old = t - HISTORY
-        window_sum = window_sum + np.where(counted[:, t], sold, 0)
+        window_sum = window_sum + np.where(counted[:, t], sales[:, t], 0)
         window_sum = window_sum - np.where(counted[:, old], sales[:, old], 0)
         window_n = window_n + counted[:, t] - counted[:, old]
 

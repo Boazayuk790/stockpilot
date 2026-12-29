@@ -69,3 +69,10 @@ def test_the_runner_reports_every_rule_and_never_reaches_the_holdout():
     assert sorted(results["overall"]) == [3, 7, 14]
     text = render(results, "abc123")
     assert "abc123" in text and "| E |" in text
+
+
+def test_seeing_true_demand_stops_stockouts_shrinking_the_forecast():
+    # 5 a day after a history of 1 a day: 17 units are gone on day 4.
+    # From sales, day 8 orders 26. From true demand it orders 34.
+    assert figures("B", 21, later=5)[:2] == (62, 2)
+    assert figures("B", 21, later=5, see_demand=True)[:2] == (54, 2)
