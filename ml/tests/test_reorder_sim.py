@@ -76,3 +76,18 @@ def test_seeing_true_demand_stops_stockouts_shrinking_the_forecast():
     # From sales, day 8 orders 26. From true demand it orders 34.
     assert figures("B", 21, later=5)[:2] == (62, 2)
     assert figures("B", 21, later=5, see_demand=True)[:2] == (54, 2)
+
+
+def test_the_variable_buffer_is_zero_when_sales_never_vary():
+    assert figures("B", 21, k=1.0) == figures("B", 21, buffer=0)
+
+
+def test_the_variable_buffer_grows_when_sales_swing():
+    # History 0, 2, 0, 2: mean 1, standard deviation 1. Start 17 units.
+    # k=1 targets ceil(14 + sqrt(14)) = 18, so day 1 orders. k=0 targets 14 and does not.
+    demand = np.array([[0, 2] * 17 + [0]])
+    on_sale = np.ones_like(demand, dtype=bool)
+    orders = [
+        summarize(simulate(demand, on_sale, "B", warmup=0, k=k))["orders"] for k in (0.0, 1.0)
+    ]
+    assert orders == [0, 1]

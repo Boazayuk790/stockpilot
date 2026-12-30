@@ -30,12 +30,21 @@ def _up(values) -> np.ndarray:
 
 
 def simulate(
-    demand, on_sale, rule: str, lead: int = 7, warmup: int = WARMUP, see_demand: bool = False
+    demand,
+    on_sale,
+    rule: str,
+    lead: int = 7,
+    warmup: int = WARMUP,
+    see_demand: bool = False,
+    buffer: float = BUFFER,
+    k: float | None = None,
 ) -> Result:
     on_sale = np.asarray(on_sale, dtype=bool)
     demand = np.asarray(demand)
     if rule not in RULES or lead < 1:
         raise ValueError("Unknown rule or lead time")
+    if k is not None and rule != "B":
+        raise ValueError("The variable buffer is only defined for rule B")
     if demand.shape != on_sale.shape or demand.ndim != 2 or (demand < 0).any():
         raise ValueError("demand and on_sale must be series x days, demand not negative")
     if demand.shape[1] <= HISTORY + warmup:
@@ -53,6 +62,7 @@ def simulate(
     if (window_n == 0).any():
         raise ValueError("Every series needs a first forecast")
     first = window_sum / window_n
+    window_sq = (sales[:, :HISTORY] ** 2).sum(axis=1)
 
     on_hand = _up(first * (lead + REVIEW + BUFFER))
     on_order = np.zeros(n, dtype=np.int64)
@@ -79,8 +89,13 @@ def simulate(
                 need = np.maximum(_up(f * (lead + REVIEW) - position), 1)
                 order = np.where(low, need, 0)
         else:
-            cover = lead + (1 if rule == "E" else REVIEW) + BUFFER
+            cover = lead + (1 if rule == "E" else REVIEW) + buffer
             target = _up(f * cover)
+            if k is not None:  # exploration only: a buffer that follows how much sales swing
+                mean_sq = np.divide(window_sq, window_n, out=np.zeros(n), where=window_n > 0)
+                sigma = np.sqrt(np.maximum(mean_sq - f * f, 0.0))
+                span = lead + REVIEW
+                target = _up(f * span + k * sigma * np.sqrt(span))
             due = np.full(n, check or rule == "E")
             if rule == "C":
                 due |= np.round(position - f * lead, 9) <= 0
@@ -99,6 +114,8 @@ def simulate(
         old = t - HISTORY
         window_sum = window_sum + np.where(counted[:, t], sales[:, t], 0)
         window_sum = window_sum - np.where(counted[:, old], sales[:, old], 0)
+        window_sq = window_sq + np.where(counted[:, t], sales[:, t] ** 2, 0)
+        window_sq = window_sq - np.where(counted[:, old], sales[:, old] ** 2, 0)
         window_n = window_n + counted[:, t] - counted[:, old]
 
         if day >= warmup:
