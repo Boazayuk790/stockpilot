@@ -24,7 +24,7 @@ AI-powered inventory management and demand intelligence platform. Work in progre
 - Reorder suggestions (decision 0011): suppliers have an optional lead time, and the read-only
   `GET /reorder-suggestions` combines forecast, stock, open purchase orders and lead time. Shown
   in the Reorder tab. In a simulation on M5 data (decision 0013)
-  the weekly rule failed two of its four pass marks. Not tested on real shop outcomes. Low-stock alerts
+  the weekly rule failed two of its four pass marks. A follow-up simulation of twice-weekly ordering (decision 0014) PASSED; the app still orders weekly. Not tested on real shop outcomes. Low-stock alerts
   still use a fixed reorder point. A second warning (decision 0012) flags products that may run
   out before a new order could arrive. It needs the worker and scheduler running.
 ## Run locally (PowerShell)

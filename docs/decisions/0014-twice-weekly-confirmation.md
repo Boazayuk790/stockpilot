@@ -25,3 +25,6 @@ Orders are reported. No setting changes after the run. This is the last reorder 
 ## Limits
 M5 is not this shop, and this is an earlier period with fewer products on sale. It assumes the
 supplier accepts two orders a week. A pass does not change the failure recorded in 0013.
+
+## Result
+The candidate PASSED. Simulated figures: experiments/reorder_confirm_0014.md. The app still orders weekly.
