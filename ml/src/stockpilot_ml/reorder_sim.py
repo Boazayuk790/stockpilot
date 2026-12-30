@@ -38,11 +38,17 @@ def simulate(
     see_demand: bool = False,
     buffer: float = BUFFER,
     k: float | None = None,
+    checks: tuple[int, ...] = (0,),
 ) -> Result:
     on_sale = np.asarray(on_sale, dtype=bool)
     demand = np.asarray(demand)
     if rule not in RULES or lead < 1:
         raise ValueError("Unknown rule or lead time")
+    if checks != (0,) and rule != "B":
+        raise ValueError("Other check days are only defined for rule B")
+    # the longest gap between check days within the week
+    following = checks[1:] + checks[:1]
+    review = max((b - a) % REVIEW or REVIEW for a, b in zip(checks, following, strict=True))
     if k is not None and rule != "B":
         raise ValueError("The variable buffer is only defined for rule B")
     if demand.shape != on_sale.shape or demand.ndim != 2 or (demand < 0).any():
@@ -77,7 +83,7 @@ def simulate(
         on_order = on_order - arrived
         f = np.divide(window_sum, window_n, out=np.zeros(n), where=window_n > 0)
         position = on_hand + on_order
-        check = day % REVIEW == 0
+        check = day % REVIEW in checks
         order = np.zeros(n, dtype=np.int64)
         if rule == "D":
             if check:
@@ -89,12 +95,12 @@ def simulate(
                 need = np.maximum(_up(f * (lead + REVIEW) - position), 1)
                 order = np.where(low, need, 0)
         else:
-            cover = lead + (1 if rule == "E" else REVIEW) + buffer
+            cover = lead + (1 if rule == "E" else review) + buffer
             target = _up(f * cover)
             if k is not None:  # exploration only: a buffer that follows how much sales swing
                 mean_sq = np.divide(window_sq, window_n, out=np.zeros(n), where=window_n > 0)
                 sigma = np.sqrt(np.maximum(mean_sq - f * f, 0.0))
-                span = lead + REVIEW
+                span = lead + review
                 target = _up(f * span + k * sigma * np.sqrt(span))
             due = np.full(n, check or rule == "E")
             if rule == "C":

@@ -91,3 +91,9 @@ def test_the_variable_buffer_grows_when_sales_swing():
         summarize(simulate(demand, on_sale, "B", warmup=0, k=k))["orders"] for k in (0.0, 1.0)
     ]
     assert orders == [0, 1]
+
+
+def test_twice_weekly_orders_smaller_amounts_more_often():
+    # 1 a day, checks on days 1, 4, 8, 11. Longest gap 4, so the target is 14.
+    # Day 8 orders 4 and day 11 orders 3.
+    assert figures("B", 14, checks=(0, 3)) == (0, 2, 0, 133)
